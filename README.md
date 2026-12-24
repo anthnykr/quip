@@ -42,8 +42,19 @@ Click the bookmark on a result or right-click and choose **Save to My Library**.
 
 Pause on a highlighted MemeStack result for a quarter second and Quip starts loading the full image in memory. Press Return to copy it, even while it’s loading. Quip doesn’t save the image to disk.
 
+Quip accepts only still PNG, JPEG and WebP images from MemeStack. It checks the image contents and rejects images over 8,192 pixels on either side or 16 megapixels in total. It stops downloads over 4 MB for previews and API responses or 25 MB for full images. Previews fit within 320 × 320 pixels. These limits don’t change local imports.
+
 Globe badges mark bookmarks. Loading them needs an internet connection and a key. Quip sends visible bookmark IDs in batches, even in My Library and Favorites, but never sends those tabs’ search text or your files. Searches, trending and bookmark lookups count against your quota. Quip clears cached results and previews after at most 24 hours, on key changes or when you quit. Verified Creator works, results with required credits and results without rights information open as links instead of downloading. See [MemeStack’s API terms](https://memestack.ai/terms).
 
 ## Build without installing
 
 With Blood 0.0.22 on your PATH, run `./build.sh` to link the Blood search library with the native AppKit host. If setup downloaded Blood, run `export PATH="$PWD/build/blood-0.0.22:$PATH"` first. Run `blood test`, `blood check` and `blood lint` to check changes. Run `open build/Quip.app` to try the local build without installing it.
+
+After building, run the native image checks on macOS without a MemeStack key:
+
+```sh
+clang -fobjc-arc -Ibuild -Inative tests/images.m native/Library.m build/quip.a \
+  -framework AppKit -framework Vision -framework NaturalLanguage -framework ImageIO \
+  -framework CoreGraphics -framework UniformTypeIdentifiers -framework Foundation \
+  -o build/test-images && build/test-images
+```

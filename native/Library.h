@@ -15,3 +15,4 @@
 @end
 
 NSImage *StillImage(NSURL *url, NSInteger size);
+NSImage *RemoteStillImage(NSData *data, BOOL thumbnail);

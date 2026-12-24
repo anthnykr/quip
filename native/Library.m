@@ -4,25 +4,63 @@
 #import <NaturalLanguage/NaturalLanguage.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-NSImage *StillImage(NSURL *url, NSInteger size) {
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-    if (!source)
+static NSImage *renderStill(CGImageSourceRef source, NSInteger size) {
+    if (CGImageSourceGetCount(source) != 1)
         return nil;
-    CGImageRef image = NULL;
-    if (CGImageSourceGetCount(source) == 1 &&
-        ![(__bridge NSString *)CGImageSourceGetType(source) isEqual:UTTypeGIF.identifier]) {
-        NSDictionary *options = @{
-            (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-            (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
-            (id)kCGImageSourceThumbnailMaxPixelSize : @(size)
-        };
-        image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
-    }
-    CFRelease(source);
+    NSDictionary *options = @{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+        (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize : @(size)
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
     if (!image)
         return nil;
     NSImage *result = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
     CGImageRelease(image);
+    return result;
+}
+
+NSImage *StillImage(NSURL *url, NSInteger size) {
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!source)
+        return nil;
+    NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
+    NSImage *result = [type isEqual:UTTypeGIF.identifier] ? nil : renderStill(source, size);
+    CFRelease(source);
+    return result;
+}
+
+NSImage *RemoteStillImage(NSData *data, BOOL thumbnail) {
+    // Avoid handing unrelated formats to ImageIO, even if the server claims image/png.
+    if (data.length < 12)
+        return nil;
+    const unsigned char *bytes = data.bytes;
+    NSString *expected;
+    if (!memcmp(bytes, "\x89PNG\r\n\x1a\n", 8))
+        expected = UTTypePNG.identifier;
+    else if (!memcmp(bytes, "\xff\xd8\xff", 3))
+        expected = UTTypeJPEG.identifier;
+    else if (!memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WEBP", 4))
+        expected = UTTypeWebP.identifier;
+    else
+        return nil;
+
+    NSDictionary *options = @{(id)kCGImageSourceShouldCache : @NO};
+    CGImageSourceRef source =
+        CGImageSourceCreateWithData((__bridge CFDataRef)data, (__bridge CFDictionaryRef)options);
+    if (!source)
+        return nil;
+    NSImage *result = nil;
+    if ([(__bridge NSString *)CGImageSourceGetType(source) isEqual:expected] &&
+        CGImageSourceGetStatus(source) == kCGImageStatusComplete) {
+        NSDictionary *properties = CFBridgingRelease(
+            CGImageSourceCopyPropertiesAtIndex(source, 0, (__bridge CFDictionaryRef)options));
+        NSUInteger width = [properties[(id)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+        NSUInteger height = [properties[(id)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+        if (width && height && width <= 8192 && height <= 8192 && width * height <= 16000000)
+            result = renderStill(source, thumbnail ? 320 : MAX(width, height));
+    }
+    CFRelease(source);
     return result;
 }
 

@@ -1,5 +1,42 @@
 #import "MemeStack.h"
+#import "Library.h"
 #import "quip.h"
+
+// NSURLSession's completion-handler API buffers the entire response before calling us.
+@interface BoundedResponse : NSObject <NSURLSessionDataDelegate>
+@property NSInteger limit;
+@property NSMutableData *body;
+@property(copy) void (^finish)(NSData *, NSInteger);
+@end
+
+@implementation BoundedResponse
+- (void)URLSession:(NSURLSession *)session
+              dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response
+     completionHandler:(void (^)(NSURLSessionResponseDisposition))reply {
+    if ([(NSHTTPURLResponse *)response statusCode] != 200 || response.expectedContentLength > self.limit) {
+        reply(NSURLSessionResponseCancel);
+        return;
+    }
+    self.body = [NSMutableData data];
+    reply(NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)task
+    didReceiveData:(NSData *)data {
+    if (!self.body || data.length > self.limit - self.body.length) {
+        self.body = nil;
+        [task cancel];
+        return;
+    }
+    [self.body appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session
+                    task:(NSURLSessionTask *)task
+    didCompleteWithError:(NSError *)error {
+    self.finish(error ? nil : self.body, [(NSHTTPURLResponse *)task.response statusCode]);
+}
+@end
 
 @implementation MemeStack {
     NSURLSession *session;
@@ -130,6 +167,16 @@
 - (void)search:(NSString *)query completion:(void (^)(NSArray *, NSString *))completion {
     [self fetch:query ids:nil completion:completion];
 }
+- (NSURLSessionDataTask *)download:(NSURLRequest *)request
+                             limit:(NSInteger)limit
+                        completion:(void (^)(NSData *, NSInteger))completion {
+    BoundedResponse *response = [BoundedResponse new];
+    response.limit = limit;
+    response.finish = completion;
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
+    task.delegate = response;
+    return task;
+}
 - (void)fetch:(NSString *)query ids:(NSArray *)ids completion:(void (^)(NSArray *, NSString *))completion {
     NSUInteger ticket = generation;
     // Keep a pending featured request across picker closes, without updating a stale view.
@@ -188,29 +235,29 @@
             self->featuredCompletion = nil;
         };
     }
-    NSURLSessionDataTask *task = [session
-        dataTaskWithRequest:request
-          completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-              if (window != self->expiry || (query.length && ticket != self->generation))
-                  return;
-              NSInteger code = [(NSHTTPURLResponse *)response statusCode];
-              if (code == 429) {
-                  completion(@[], @"Search limit reached. Try again later.");
-                  return;
-              }
-              if (code == 401 || code == 403) {
-                  completion(@[], @"Check your MemeStack key in Settings");
-                  return;
-              }
-              if (error || code != 200 || data.length > 4000000) {
-                  completion(@[], @"Couldn’t reach MemeStack. Try again.");
-                  return;
-              }
-              NSMutableData *buffer = [NSMutableData dataWithLength:data.length * 2];
-              buffer.length = quip_cards(data.bytes, data.length, buffer.mutableBytes, buffer.length);
-              NSArray *items = [NSJSONSerialization JSONObjectWithData:buffer options:0 error:nil];
-              completion(items ?: @[], items ? nil : @"Couldn’t read MemeStack results");
-          }];
+    NSURLSessionDataTask *task =
+        [self download:request
+                 limit:4000000
+            completion:^(NSData *data, NSInteger code) {
+                if (window != self->expiry || (query.length && ticket != self->generation))
+                    return;
+                if (code == 429) {
+                    completion(@[], @"Search limit reached. Try again later.");
+                    return;
+                }
+                if (code == 401 || code == 403) {
+                    completion(@[], @"Check your MemeStack key in Settings");
+                    return;
+                }
+                if (!data.length) {
+                    completion(@[], @"Couldn’t reach MemeStack. Try again.");
+                    return;
+                }
+                NSMutableData *buffer = [NSMutableData dataWithLength:data.length * 2];
+                buffer.length = quip_cards(data.bytes, data.length, buffer.mutableBytes, buffer.length);
+                NSArray *items = [NSJSONSerialization JSONObjectWithData:buffer options:0 error:nil];
+                completion(items ?: @[], items ? nil : @"Couldn’t read MemeStack results");
+            }];
     if (query.length)
         searchTask = task;
     else if (!ids)
@@ -224,6 +271,7 @@
         return;
     }
     [self image:source
+         thumbnail:YES
         completion:^(NSImage *image) {
             if (image)
                 [self->thumbnails setObject:image forKey:source];
@@ -272,6 +320,7 @@
     [preloadTimer invalidate];
     preloadTimer = nil;
     fullTask = [self image:fullSource
+                 thumbnail:NO
                 completion:^(NSImage *image) {
                     self->fullTask = nil;
                     self->fullImage = image;
@@ -281,16 +330,19 @@
                         completion(image);
                 }];
 }
-- (NSURLSessionDataTask *)image:(NSString *)source completion:(void (^)(NSImage *))completion {
+- (NSURLSessionDataTask *)image:(NSString *)source
+                      thumbnail:(BOOL)thumbnail
+                     completion:(void (^)(NSImage *))completion {
     __block __weak NSURLSessionDataTask *pending;
-    NSURLSessionDataTask *task = [session
-          dataTaskWithURL:[NSURL URLWithString:source]
-        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (pending && [self->imageTasks containsObject:pending]) {
-                [self->imageTasks removeObject:pending];
-                completion(!error && data.length < 25000000 ? [[NSImage alloc] initWithData:data] : nil);
-            }
-        }];
+    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:source]];
+    NSURLSessionDataTask *task = [self download:request
+                                          limit:thumbnail ? 4000000 : 25000000
+                                     completion:^(NSData *data, NSInteger code) {
+                                         if (pending && [self->imageTasks containsObject:pending]) {
+                                             [self->imageTasks removeObject:pending];
+                                             completion(RemoteStillImage(data, thumbnail));
+                                         }
+                                     }];
     pending = task;
     [imageTasks addObject:task];
     [task resume];
