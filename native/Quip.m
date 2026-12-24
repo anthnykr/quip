@@ -485,15 +485,18 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
                 button(grid, NSMakeRect(x, NSMaxY(tile.frame) - (item[@"postID"] ? 21 : 0), stride - 6, 19),
                        @"via MemeStack", nil, @selector(attribution:));
             link.tag = i;
-            link.font = [NSFont systemFontOfSize:11];
             tile.sourceLink = link;
             if (item[@"postID"]) {
+                link.font = [NSFont systemFontOfSize:11];
                 link.image = symbol(@"globe");
                 link.imagePosition = NSImageLeft;
                 link.imageHugsTitle = YES;
                 link.wantsLayer = YES;
                 link.layer.backgroundColor = [NSColor colorWithWhite:.1 alpha:.93].CGColor;
                 link.contentTintColor = NSColor.whiteColor;
+            } else {
+                link.font = [NSFont systemFontOfSize:10];
+                link.contentTintColor = [NSColor colorWithWhite:.6 alpha:1];
             }
         }
         if (item[@"page"]) {
