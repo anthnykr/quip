@@ -1,0 +1,5 @@
+Package {
+    name: "quip"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["quip_*"] }
+}

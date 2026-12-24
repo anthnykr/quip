@@ -1,0 +1,98 @@
+namespace quip
+
+// The host normalises case and supplies Vision labels, OCR and file names.
+priv fn relevance(query: str, text: str, similarity: f64) -> u64 {
+    if query.is_empty() { return 1 }
+    if text.contains(query) { return 1000 }
+    let words = query.split(" ")
+    let hits = 0u64
+    let count = 0u64
+    for word in words {
+        if word.is_empty() { continue }
+        count += 1
+        if text.contains(word) { hits += 1 }
+    }
+    if count > 0 && hits == count { return 900 }
+    if similarity > 0.39 { return (similarity * 600.0).to_u64() }
+    0
+}
+
+priv fn score(query: str, text: str, similarity: f64, uses: u64) -> u64 {
+    let rank = relevance(query, text, similarity)
+    if rank == 0 { return 0 }
+    rank * 1000000 + std.num.min(uses, 999999u64)
+}
+
+@derive(Copy)
+priv struct Match { index: u64, rank: u64 }
+
+// UTF-8 rows are separated by newlines after punctuation and whitespace normalisation.
+@export("quip_search")
+pub fn search(q: [u8], rows: [u8], similarities: [f64], uses: [u64], mut order: [u64]) -> u64 {
+    let query = std.text.from_utf8_slice(q) ?? ""
+    let corpus = std.text.from_utf8_slice(rows) ?? ""
+    let texts = corpus.split("\n")
+    if texts.len() != uses.len() || similarities.len() != uses.len() || order.len() < uses.len() { return 0 }
+    let matches: Vec<Match> = []
+    for i in 0..uses.len() {
+        let rank = score(query, texts[i], similarities[i], uses[i])
+        if rank > 0 { matches.push(Match { index: i, rank: rank }) }
+    }
+    matches.sort_by { a, b =>
+        if a.rank == b.rank { a.index.cmp(b.index) } else { b.rank.cmp(a.rank) }
+    }
+    for i in 0..matches.len() { order[i] = matches[i].index }
+    matches.len()
+}
+
+test "search keeps newest first on ties and excludes unrelated images" {
+    let order = [0u64, 0u64, 0u64]
+    let rows = "puppy\nsleeping dog\ntree"
+    assert search("dog", rows, [0.7, 0.8, 0.1], [12, 0, 25], mut order) == 2
+    assert order[0] == 1 && order[1] == 0
+    assert search("", rows, [0.0, 0.0, 0.0], [4, 9, 4], mut order) == 3
+    assert order[0] == 1 && order[1] == 0 && order[2] == 2
+}
+
+@export("quip_similarity")
+pub fn similarity(left: [f64], right: [f64]) -> f64 {
+    if left.len() != right.len() { return 0.0 }
+    let dot = 0.0
+    let a = 0.0
+    let b = 0.0
+    for i in 0..left.len() {
+        dot += left[i] * right[i]
+        a += left[i] * left[i]
+        b += right[i] * right[i]
+    }
+    if a == 0.0 || b == 0.0 { return 0.0 }
+    dot / std.f64.sqrt(a * b)
+}
+
+@export("quip_navigate")
+pub fn navigate(index: u64, count: u64, columns: u64, key: u64) -> u64 {
+    if count == 0 || index >= count || columns == 0 { return 0 }
+    match key {
+        123 if index > 0 => index - 1,
+        124 if index + 1 < count => index + 1,
+        125 if index / columns < (count - 1) / columns => std.num.min(index + columns, count - 1),
+        126 if index >= columns => index - columns,
+        _ => index,
+    }
+}
+
+test "search ranks exact text over frequent semantic results" {
+    assert score("sad", "sad cat", 0.0, 0) > score("sad", "crying", 0.8, 100)
+    assert score("cat sad", "sad cat", 0.0, 0) > 0
+    assert score("sad", "excited", 0.1, 50) == 0
+    assert score("", "new", 0.0, 1) < score("", "old", 0.0, 2)
+    assert similarity([3.0, 4.0], [1.0, 0.0]) == 0.6
+    assert similarity([], []) == 0.0
+}
+
+test "navigation clamps in a partial last row" {
+    assert navigate(3, 6, 4, 125) == 5
+    assert navigate(5, 6, 4, 126) == 1
+    assert navigate(0, 0, 4, 124) == 0
+    assert navigate(0, 6, 4, 123) == 0
+}
