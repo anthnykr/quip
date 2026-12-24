@@ -4,11 +4,15 @@ Find a meme by describing it, press Return to copy it, then paste it into your c
 
 ## Set up Quip
 
-**Using an AI agent?** Give an agent that can run commands on your Mac this repository’s GitHub URL and say “Set this up on my Mac.” A cloud agent on Linux can’t install Quip on your computer.
+**Using an AI agent?** Send this to an agent that can run commands on your Mac:
 
-**For agents and people using Terminal:** Clone the linked repository or download and unzip its source. Open Terminal in the folder containing this README and run:
+> Set this up on my Mac: https://github.com/anthnykr/quip
+
+**Using Terminal?** Run these commands on your Mac. If you already have the source, run just `./setup.sh` from the folder containing this README.
 
 ```sh
+git clone https://github.com/anthnykr/quip.git
+cd quip
 ./setup.sh
 ```
 
