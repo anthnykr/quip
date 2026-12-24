@@ -565,20 +565,21 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)saveBookmark:(id)sender {
     MemeTile *tile = tiles[[sender tag]];
     NSDictionary *card = results[tile.tag];
-    if ([self bookmarkDialog:card] && [tiles containsObject:tile]) {
+    NSString *title =
+        [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([library addBookmark:card[@"id"] title:title]) {
         [cloud remember:card];
         [self configureBookmark:tile];
         footer.stringValue = @"Saved to My Library";
     }
 }
-- (BOOL)bookmarkDialog:(NSDictionary *)item {
-    BOOL adding = item[@"id"] != nil;
+- (void)editBookmark:(NSMutableDictionary *)item {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = adding ? @"Save to My Library" : @"Edit bookmark";
+    alert.messageText = @"Edit bookmark";
     alert.informativeText =
         @"Quip saves a link and loads the image from MemeStack. The bookmark name and tags stay on this Mac.";
     NSView *fields = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 290, 62)];
-    NSTextField *name = [NSTextField textFieldWithString:adding ? search.stringValue : item[@"title"]];
+    NSTextField *name = [NSTextField textFieldWithString:item[@"title"]];
     name.placeholderString = @"Bookmark name";
     name.frame = NSMakeRect(0, 34, 290, 26);
     NSTextField *tags = [NSTextField textFieldWithString:item[@"words"] ?: @""];
@@ -596,18 +597,13 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     modal = NO;
     [panel makeKeyAndOrderFront:nil];
     if (!accepted)
-        return NO;
+        return;
     NSString *title =
         [name.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!title.length)
-        title =
-            adding ? [NSString stringWithFormat:@"Bookmark %lu", library.items.count + 1] : item[@"title"];
-    if (adding)
-        return [library addBookmark:item[@"id"] title:title tags:tags.stringValue];
-    NSMutableDictionary *saved = [library bookmark:item[@"postID"]];
-    saved[@"title"] = title;
-    saved[@"words"] = tags.stringValue;
-    return [library save];
+    if (title.length)
+        item[@"title"] = title;
+    item[@"words"] = tags.stringValue;
+    [library save];
 }
 - (void)loadVisibleImages {
     NSRect visible = NSInsetRect(scroll.contentView.bounds, 0, -136);
@@ -656,12 +652,19 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         [cloud resolve:missing
             completion:^(NSString *error) {
                 [self loadVisibleImages];
+                [self preloadSelection];
                 if (error && self->tiles.count)
                     self->footer.stringValue = error;
             }];
     }
 }
+- (void)preloadSelection {
+    NSDictionary *item = tiles.count ? results[selected] : nil;
+    NSDictionary *card = item[@"postID"] ? [cloud card:item[@"postID"]] : item;
+    [cloud preload:[card[@"credit"] length] ? nil : card[@"full"]];
+}
 - (void)highlight:(BOOL)reveal {
+    [self preloadSelection];
     for (NSButton *tile in tiles) {
         tile.layer.borderColor = accent.CGColor;
         tile.layer.borderWidth = tile.tag == selected ? 3 : 0;
@@ -692,11 +695,11 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             [self attribution:b];
             return;
         }
-        footer.stringValue = @"Downloading…";
-        [cloud image:card[@"full"]
-            completion:^(NSImage *image) {
-                [self copyImage:image local:[self->library bookmark:card[@"id"]]];
-            }];
+        footer.stringValue = @"Copying…";
+        [cloud fullImage:card[@"full"]
+              completion:^(NSImage *image) {
+                  [self copyImage:image local:[self->library bookmark:card[@"id"]]];
+              }];
     } else
         [self copyImage:[[NSImage alloc] initWithContentsOfURL:[library file:item]] local:item];
 }
@@ -746,7 +749,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)edit:(NSMenuItem *)action {
     NSMutableDictionary *item = action.representedObject;
     if (item[@"postID"] && [action.title hasPrefix:@"Rename"]) {
-        [self bookmarkDialog:item];
+        [self editBookmark:item];
     } else if ([action.title hasSuffix:@"Favorites"]) {
         item[@"star"] = @(![item[@"star"] boolValue]);
         [library save];

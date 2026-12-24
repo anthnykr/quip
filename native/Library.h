@@ -8,7 +8,7 @@
 - (NSArray *)matches:(NSString *)query favorites:(BOOL)onlyStars;
 - (BOOL)save;
 - (NSMutableDictionary *)bookmark:(NSString *)postID;
-- (BOOL)addBookmark:(NSString *)postID title:(NSString *)title tags:(NSString *)tags;
+- (BOOL)addBookmark:(NSString *)postID title:(NSString *)title;
 - (NSImage *)thumbnail:(NSDictionary *)item;
 - (NSURL *)file:(NSDictionary *)item;
 - (void)remove:(NSMutableDictionary *)item;

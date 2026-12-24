@@ -11,5 +11,6 @@
 - (void)cancel;
 - (void)search:(NSString *)query completion:(void (^)(NSArray *, NSString *))completion;
 - (void)thumbnail:(NSString *)source completion:(void (^)(NSImage *))completion;
-- (void)image:(NSString *)source completion:(void (^)(NSImage *))completion;
+- (void)preload:(NSString *)source;
+- (void)fullImage:(NSString *)source completion:(void (^)(NSImage *))completion;
 @end

@@ -12,6 +12,11 @@
     NSMutableSet *pendingIDs;
     NSMutableSet<NSURLSessionDataTask *> *imageTasks;
     NSCache *thumbnails;
+    NSTimer *preloadTimer;
+    NSString *fullSource;
+    NSURLSessionDataTask *fullTask;
+    NSImage *fullImage;
+    void (^copyCompletion)(NSImage *);
     NSUInteger generation;
 }
 - (instancetype)init {
@@ -88,6 +93,7 @@
 }
 - (void)cancel {
     generation++;
+    [self resetFullImage];
     featuredCompletion = nil;
     [searchTask cancel];
     searchTask = nil;
@@ -224,13 +230,63 @@
             completion(image);
         }];
 }
-- (void)image:(NSString *)source completion:(void (^)(NSImage *))completion {
-    NSUInteger ticket = generation;
+- (void)resetFullImage {
+    [preloadTimer invalidate];
+    preloadTimer = nil;
+    if (fullTask) {
+        [fullTask cancel];
+        [imageTasks removeObject:fullTask];
+        fullTask = nil;
+    }
+    fullSource = nil;
+    fullImage = nil;
+    copyCompletion = nil;
+}
+- (void)preload:(NSString *)source {
+    if (copyCompletion || [fullSource isEqual:source])
+        return;
+    [self resetFullImage];
+    if (!source.length)
+        return;
+    fullSource = source;
+    preloadTimer = [NSTimer scheduledTimerWithTimeInterval:0.25
+                                                   repeats:NO
+                                                     block:^(NSTimer *timer) {
+                                                         [self startFullImage];
+                                                     }];
+}
+- (void)fullImage:(NSString *)source completion:(void (^)(NSImage *))completion {
+    if (![fullSource isEqual:source]) {
+        [self resetFullImage];
+        fullSource = source;
+    }
+    if (fullImage) {
+        completion(fullImage);
+        return;
+    }
+    copyCompletion = completion;
+    if (!fullTask)
+        [self startFullImage];
+}
+- (void)startFullImage {
+    [preloadTimer invalidate];
+    preloadTimer = nil;
+    fullTask = [self image:fullSource
+                completion:^(NSImage *image) {
+                    self->fullTask = nil;
+                    self->fullImage = image;
+                    void (^completion)(NSImage *) = self->copyCompletion;
+                    self->copyCompletion = nil;
+                    if (completion)
+                        completion(image);
+                }];
+}
+- (NSURLSessionDataTask *)image:(NSString *)source completion:(void (^)(NSImage *))completion {
     __block __weak NSURLSessionDataTask *pending;
     NSURLSessionDataTask *task = [session
           dataTaskWithURL:[NSURL URLWithString:source]
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (ticket == self->generation) {
+            if (pending && [self->imageTasks containsObject:pending]) {
                 [self->imageTasks removeObject:pending];
                 completion(!error && data.length < 25000000 ? [[NSImage alloc] initWithData:data] : nil);
             }
@@ -238,5 +294,6 @@
     pending = task;
     [imageTasks addObject:task];
     [task resume];
+    return task;
 }
 @end

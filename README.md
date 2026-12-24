@@ -38,7 +38,9 @@ Get a [MemeStack API key](https://memestack.ai/developers/keys) and save it in S
 
 In **All**, local matches appear immediately. After you stop typing for 300 ms, Quip sends your query to MemeStack and adds online matches below yours. **My Library** and **Favorites** search locally. Switching back to **All** clears your private search.
 
-Hover over a result and click the bookmark, or right-click and choose **Save to My Library**. Give it a name and optional tags to search offline. Quip saves the post ID and your own labels, favorites and usage counts. Right-click a saved bookmark to edit or remove it. Removing the key keeps your bookmarks.
+Click the bookmark on a result or right-click and choose **Save to My Library**. Quip saves the link immediately, using your search as its name or assigning a number for trending memes. Right-click it in **My Library** to rename it, add searchable tags or remove it. Quip keeps the post ID, your labels, favorites and usage counts on this Mac. Removing the key keeps your bookmarks.
+
+Pause on a highlighted MemeStack result for a quarter second and Quip starts loading the full image in memory. Press Return to copy it, even while it’s loading. Quip doesn’t save the image to disk.
 
 Globe badges mark bookmarks. Loading them needs an internet connection and a key. Quip sends visible bookmark IDs in batches, even in My Library and Favorites, but never sends those tabs’ search text or your files. Searches, trending and bookmark lookups count against your quota. Quip clears cached results and previews after at most 24 hours, on key changes or when you quit. Verified Creator works, results with required credits and results without rights information open as links instead of downloading. See [MemeStack’s API terms](https://memestack.ai/terms).
 

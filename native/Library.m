@@ -83,10 +83,12 @@ static NSString *normalized(NSString *text) {
             return item;
     return nil;
 }
-- (BOOL)addBookmark:(NSString *)postID title:(NSString *)title tags:(NSString *)tags {
+- (BOOL)addBookmark:(NSString *)postID title:(NSString *)title {
     if ([self bookmark:postID])
         return YES;
-    NSMutableDictionary *item = [@{@"postID" : postID, @"title" : title, @"words" : tags} mutableCopy];
+    if (!title.length)
+        title = [NSString stringWithFormat:@"Bookmark %lu", _items.count + 1];
+    NSMutableDictionary *item = [@{@"postID" : postID, @"title" : title, @"words" : @""} mutableCopy];
     [_items insertObject:item atIndex:0];
     if ([self save])
         return YES;
