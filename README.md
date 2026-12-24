@@ -21,7 +21,7 @@ The script builds a Blood static library and links it with the Objective-C AppKi
 Drop images on the picker or press **Command + O**. Quip copies them into `~/Library/Application Support/Quip` and indexes text and labels with Apple Vision. Blood ranks exact matches, words and English sentence similarity using Apple Natural Language vectors. Results depend on the labels and captions. If the English model is unavailable, text search still works. Rename an image to describe the reaction when the caption alone doesn't convey it.
 
 - Use the arrows to move, Return to copy a PNG, Escape to dismiss and Command + V to paste in the original app.
-- Right-click to favourite, rename or remove a local copy. The library sorts by copy count, then newest first.
+- Right-click to favorite, rename or remove a local copy. The library sorts by copy count, then newest first.
 - Hide the Dock and menu bar icons independently. A working shortcut lets you hide both. Opening Quip again from Finder also brings it back.
 
 ## Optional online search

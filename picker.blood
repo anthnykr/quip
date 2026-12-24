@@ -1,6 +1,6 @@
 namespace quip
 
-// The host normalises case and supplies Vision labels, OCR and file names.
+// The host normalizes case and supplies Vision labels, OCR and file names.
 priv fn relevance(query: str, text: str, similarity: f64) -> u64 {
     if query.is_empty() { return 1 }
     if text.contains(query) { return 1000 }
@@ -26,7 +26,7 @@ priv fn score(query: str, text: str, similarity: f64, uses: u64) -> u64 {
 @derive(Copy)
 priv struct Match { index: u64, rank: u64 }
 
-// UTF-8 rows are separated by newlines after punctuation and whitespace normalisation.
+// UTF-8 rows are separated by newlines after punctuation and whitespace normalization.
 @export("quip_search")
 pub fn search(q: [u8], rows: [u8], similarities: [f64], uses: [u64], mut order: [u64]) -> u64 {
     let query = std.text.from_utf8_slice(q) ?? ""

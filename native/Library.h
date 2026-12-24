@@ -4,7 +4,7 @@
 @property NSMutableArray<NSMutableDictionary *> *items;
 @property(copy) void (^changed)(NSString *message);
 - (void)importFiles:(NSArray<NSURL *> *)files;
-- (NSArray *)matches:(NSString *)query favourites:(BOOL)onlyStars;
+- (NSArray *)matches:(NSString *)query favorites:(BOOL)onlyStars;
 - (void)save;
 - (NSImage *)thumbnail:(NSDictionary *)item;
 - (NSURL *)file:(NSDictionary *)item;

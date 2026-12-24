@@ -10,11 +10,11 @@ static NSColor *accent, *muted;
 static NSImage *symbol(NSString *name) {
     return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
 }
-static NSTextField *label(NSView *view, NSRect frame, NSString *text, CGFloat size, NSColor *colour) {
+static NSTextField *label(NSView *view, NSRect frame, NSString *text, CGFloat size, NSColor *color) {
     NSTextField *field = [NSTextField labelWithString:text];
     field.frame = frame;
     field.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
-    field.textColor = colour;
+    field.textColor = color;
     field.lineBreakMode = NSLineBreakByTruncatingTail;
     [view addSubview:field];
     return field;
@@ -252,7 +252,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         @"Settings (⌘,)";
     line(pickerView, 61);
     tabs = [NSMutableArray array];
-    NSArray *titles = @[ @"Library", @"Favourites", @"MemeStack" ];
+    NSArray *titles = @[ @"Library", @"Favorites", @"MemeStack" ];
     NSArray *icons = @[ @"square.grid.2x2", @"star", @"globe" ];
     for (int i = 0; i < 3; i++) {
         NSButton *b = button(pickerView, NSMakeRect(15 + i * 116, 71, 112, 29), titles[i], icons[i],
@@ -309,9 +309,9 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     NSString *q =
         [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (tab != 2) {
-        [self render:[library matches:q favourites:tab == 1]
+        [self render:[library matches:q favorites:tab == 1]
                empty:q.length ? @"No matching memes"
-                     : tab    ? @"No favourites yet"
+                     : tab    ? @"No favorites yet"
                               : @"Your meme library"];
         return;
     }
@@ -347,7 +347,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     footer.stringValue = tab == 2 ? @"MemeStack  ·  Online"
                                   : [NSString stringWithFormat:@"%lu %@  ·  %@", items.count,
                                                                items.count == 1 ? @"meme" : @"memes",
-                                                               tab                         ? @"Favourites"
+                                                               tab                         ? @"Favorites"
                                                                : search.stringValue.length ? @"Best matches"
                                                                                            : @"Most used"];
     if (!items.count) {
@@ -365,7 +365,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             NSTextAlignmentCenter;
         NSString *hint = start      ? @"Drop still images here, or choose them from your Mac."
                          : connect  ? @"Add your own API key in Settings to search online."
-                         : tab == 1 ? @"Right-click a meme in your library to favourite it."
+                         : tab == 1 ? @"Right-click a meme in your library to favorite it."
                          : tab == 2 ? @"Search by situation, feeling or caption."
                                     : @"Try another phrase or import more images.";
         label(grid, NSMakeRect(8, 149, 520, 22), hint, 13, muted).alignment = NSTextAlignmentCenter;
@@ -407,7 +407,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             NSMenu *menu = [NSMenu new];
             BOOL star = [item[@"star"] boolValue];
             for (NSString *title in @[
-                     star ? @"Remove from Favourites" : @"Add to Favourites", @"Rename…",
+                     star ? @"Remove from Favorites" : @"Add to Favorites", @"Rename…",
                      @"Remove from Library…"
                  ]) {
                 NSMenuItem *option = [menu addItemWithTitle:title action:@selector(edit:) keyEquivalent:@""];
@@ -504,7 +504,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 }
 - (void)edit:(NSMenuItem *)action {
     NSMutableDictionary *item = action.representedObject;
-    if ([action.title hasSuffix:@"Favourites"]) {
+    if ([action.title hasSuffix:@"Favorites"]) {
         item[@"star"] = @(![item[@"star"] boolValue]);
         [library save];
     } else {

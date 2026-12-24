@@ -161,7 +161,7 @@ static NSString *normalized(NSString *text) {
         }];
     }
 }
-- (NSArray *)matches:(NSString *)query favourites:(BOOL)onlyStars {
+- (NSArray *)matches:(NSString *)query favorites:(BOOL)onlyStars {
     NSArray *source =
         onlyStars ? [_items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"star == YES"]]
                   : _items;
