@@ -15,4 +15,4 @@ clang -Ibuild -fobjc-arc -Wall -mmacosx-version-min=15.0 native/*.m build/quip.a
   -framework AppKit -framework Carbon -framework Security -framework ServiceManagement \
   -framework UniformTypeIdentifiers -framework NaturalLanguage -framework Vision \
   -framework ImageIO -framework CoreGraphics -framework Foundation -o "$app/Contents/MacOS/Quip"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
+codesign --force --sign "${SIGN_IDENTITY:--}" --entitlements Quip.entitlements "$app"

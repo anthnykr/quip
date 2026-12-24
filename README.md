@@ -26,7 +26,11 @@ Agents: report the installed path and what you verified. Leave image imports, la
 
 ## Use your own images
 
-Click **+**, press **Command + O** or drop still images on the picker. Quip copies them into `~/Library/Application Support/Quip` and shows the newest imports first in **My Library**. You can copy them while the spinner runs. Quip reads captions and identifies objects on your Mac in the background. If the English semantic model is unavailable, text search still works.
+Click **+** or press **Command + O** to import still images. To drag from Finder, start dragging, press **Control + Option + Space** while holding the files, then drop them on the picker.
+
+Quip copies images into its sandbox and shows the newest imports first in **My Library**. You can copy them while the spinner runs. Quip reads captions and identifies objects on your Mac in the background. If the English semantic model is unavailable, text search still works.
+
+Quip uses macOS App Sandbox with read-only access to files you choose and outgoing network access for MemeStack. It stores the library in `~/Library/Containers/app.quip.memes/Data/Library/Application Support/Quip`. Earlier builds used `~/Library/Application Support/Quip`. Quip leaves that folder untouched. To bring old images into the new library, select them with **+**. Bookmarks, favorites and usage counts don’t transfer.
 
 - Use the arrows to move, Return to copy a PNG, Escape to dismiss and Command + V to paste in the original app.
 - Right-click a meme to add it to **Favorites**, rename it or remove it. Removing a meme deletes only Quip’s copy. The library sorts by copy count, then newest first.

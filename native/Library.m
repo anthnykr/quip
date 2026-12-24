@@ -157,13 +157,11 @@ static NSString *normalized(NSString *text) {
         for (NSURL *url in files)
             @autoreleasepool {
                 NSImage *image = StillImage(url, 320);
-                if (!image) {
-                    skipped++;
-                    continue;
-                }
                 NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:url.pathExtension];
                 NSURL *dest = [self->root URLByAppendingPathComponent:name];
-                if (![NSFileManager.defaultManager copyItemAtURL:url toURL:dest error:nil]) {
+                BOOL copied = image && [NSFileManager.defaultManager copyItemAtURL:url toURL:dest error:nil];
+                [url stopAccessingSecurityScopedResource];
+                if (!copied) {
                     skipped++;
                     continue;
                 }
