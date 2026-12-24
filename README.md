@@ -44,4 +44,4 @@ Globe badges mark bookmarks. Loading them needs an internet connection and a key
 
 ## Build without installing
 
-With Blood 0.0.22 on your PATH, run `./build.sh` to link the Blood search library with the native AppKit host. If setup downloaded Blood, run `export PATH="$PWD/build/blood-0.0.22:$PATH"` first. Run `blood test`, `blood check` and `blood lint` to check changes. The build produces `build/Quip.app` and `build/Quip.zip`, ad hoc signed and not notarized.
+With Blood 0.0.22 on your PATH, run `./build.sh` to link the Blood search library with the native AppKit host. If setup downloaded Blood, run `export PATH="$PWD/build/blood-0.0.22:$PATH"` first. Run `blood test`, `blood check` and `blood lint` to check changes. Run `open build/Quip.app` to try the local build without installing it.
