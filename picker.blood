@@ -13,7 +13,7 @@ priv fn relevance(query: str, text: str, similarity: f64) -> u64 {
         if text.contains(word) { hits += 1 }
     }
     if count > 0 && hits == count { return 900 }
-    if similarity > 0.39 { return (similarity * 600.0).to_u64() }
+    if similarity > 0.24 { return (similarity * 600.0).to_u64() }
     0
 }
 
@@ -55,15 +55,17 @@ test "search keeps newest first on ties and excludes unrelated images" {
 }
 
 @export("quip_similarity")
-pub fn similarity(left: [f64], right: [f64]) -> f64 {
+pub fn similarity(left: [f32], right: [f32]) -> f64 {
     if left.len() != right.len() { return 0.0 }
     let dot = 0.0
     let a = 0.0
     let b = 0.0
     for i in 0..left.len() {
-        dot += left[i] * right[i]
-        a += left[i] * left[i]
-        b += right[i] * right[i]
+        let x = left[i].to_f64()
+        let y = right[i].to_f64()
+        dot += x * y
+        a += x * x
+        b += y * y
     }
     if a == 0.0 || b == 0.0 { return 0.0 }
     dot / std.f64.sqrt(a * b)
@@ -87,6 +89,8 @@ pub fn navigate(index: u64, count: u64, columns: u64, key: u64, split: u64) -> u
 }
 
 test "search ranks exact text over frequent semantic results" {
+    assert score("annoyed cat", "photo", 0.289, 0) > 0
+    assert score("unrelated", "photo", 0.239, 100) == 0
     assert score("sad", "sad cat", 0.0, 0) > score("sad", "crying", 0.8, 100)
     assert score("cat sad", "sad cat", 0.0, 0) > 0
     assert score("sad", "excited", 0.1, 50) == 0

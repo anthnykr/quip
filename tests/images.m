@@ -1,4 +1,6 @@
 #import "Library.h"
+#import "TinyCLIP.h"
+#import "quip.h"
 #include <assert.h>
 
 static NSData *fixture(NSInteger width, NSInteger height, NSBitmapImageFileType type) {
@@ -21,6 +23,19 @@ static NSData *fixture(NSInteger width, NSInteger height, NSBitmapImageFileType 
 int main(void) {
     @autoreleasepool {
         NSData *png = fixture(960, 540, NSBitmapImageFileTypePNG);
+        NSURL *resources = [NSURL fileURLWithPath:@"build/Quip.app/Contents/Resources" isDirectory:YES];
+        TinyCLIP *clip = [[TinyCLIP alloc] initWithResources:resources];
+        NSImage *black = RemoteStillImage(png, NO);
+        NSData *pixels = [clip imageVector:[black CGImageForProposedRect:NULL context:nil hints:nil]];
+        NSData *dark = [clip textVector:@"solid black background"];
+        NSData *light = [clip textVector:@"solid white background"];
+        assert(pixels.length == 512 * sizeof(float));
+        assert(dark.length == pixels.length && light.length == pixels.length);
+        assert(quip_similarity(pixels.bytes, 512, dark.bytes, 512) >
+               quip_similarity(pixels.bytes, 512, light.bytes, 512));
+        assert(![clip textVector:@"asdfghjkl"]);
+        assert(![clip textVector:@"qwertyuiopasdf"]);
+        assert(![clip textVector:@"zz"]);
         assert(NSEqualSizes(RemoteStillImage(png, YES).size, NSMakeSize(320, 180)));
         assert(NSEqualSizes(RemoteStillImage(png, NO).size, NSMakeSize(960, 540)));
         assert(RemoteStillImage(fixture(24, 16, NSBitmapImageFileTypeJPEG), NO));

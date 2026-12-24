@@ -98,7 +98,8 @@ static void line(NSView *view, CGFloat y) {
     NSMutableArray<MemeTile *> *tiles;
     Library *library;
     MemeStack *cloud;
-    NSArray *results;
+    NSArray *results, *onlineResults;
+    NSString *onlineMessage;
     NSUInteger selected, tab, localCount;
     BOOL recording, modal, onboarding, searching, showingImports;
     EventHotKeyRef hotkey;
@@ -337,14 +338,15 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)libraryUpdated:(NSString *)message {
     if (!panel.isVisible || panel.contentView != pickerView)
         return;
-    if (tab != 0 || !searching)
-        [self refresh];
+    [self renderMatches];
     if (message)
         footer.stringValue = message;
 }
 - (void)clearGrid {
     tiles = nil;
     results = nil;
+    onlineResults = nil;
+    onlineMessage = nil;
     grid.subviews = @[];
 }
 - (void)clearOnlineResults {
@@ -365,30 +367,21 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
                                           : @"Search your memes…";
     NSString *q =
         [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSArray *local =
-        showingImports && tab == 2 && !q.length ? library.items.copy : [library matches:q favorites:tab == 1];
     searching = q.length > 0;
-    tiles = nil;
-    localCount = local.count;
+    [self clearGrid];
     selected = 0;
     [grid scrollPoint:NSZeroPoint];
-    if (!online) {
-        [self render:local message:nil];
+    if (online)
+        onlineMessage = searching ? @"Searching MemeStack…" : @"Loading trending memes…";
+    [self renderMatches];
+    if (!online)
         return;
-    }
-    [self render:local message:q.length ? @"Searching MemeStack…" : @"Loading trending memes…"];
     void (^fetch)(NSTimer *) = ^(NSTimer *timer) {
         [self->cloud search:q
                  completion:^(NSArray *items, NSString *error) {
-                     NSMutableArray *combined = local.mutableCopy;
-                     for (NSDictionary *card in items) {
-                         NSDictionary *saved = [self->library bookmark:card[@"id"]];
-                         if (saved)
-                             [self->cloud remember:card];
-                         if (!saved || ![local containsObject:saved])
-                             [combined addObject:card];
-                     }
-                     [self render:combined message:error];
+                     self->onlineResults = items;
+                     self->onlineMessage = error;
+                     [self renderMatches];
                  }];
     };
     if (q.length)
@@ -396,7 +389,23 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     else
         fetch(nil);
 }
-- (void)render:(NSArray *)items message:(NSString *)message {
+- (void)renderMatches {
+    NSString *q =
+        [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSArray *local =
+        showingImports && tab == 2 && !q.length ? library.items.copy : [library matches:q favorites:tab == 1];
+    localCount = local.count;
+    NSMutableArray *items = local.mutableCopy;
+    for (NSDictionary *card in onlineResults) {
+        NSDictionary *saved = [library bookmark:card[@"id"]];
+        if (saved)
+            [cloud remember:card];
+        if (!saved || ![local containsObject:saved])
+            [items addObject:card];
+    }
+    NSUInteger previous = selected < results.count ? [items indexOfObjectIdenticalTo:results[selected]] : NSNotFound;
+    selected = previous == NSNotFound ? 0 : previous;
+    NSString *message = onlineMessage;
     results = items;
     grid.subviews = @[];
     tiles = [NSMutableArray array];

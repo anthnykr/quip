@@ -28,7 +28,9 @@ Agents: report the installed path and what you verified. Leave image imports, la
 
 Click **+** or press **Command + O** to import still images. To drag from Finder, start dragging, press **Control + Option + Space** while holding the files, then drop them on the picker.
 
-Quip copies images into its sandbox and shows the newest imports first in **My Library**. You can copy them while the spinner runs. Quip reads captions and identifies objects on your Mac in the background. If the English semantic model is unavailable, text search still works.
+Quip copies images into its sandbox and shows the newest imports first in **My Library**. You can copy them while indexing runs. Apple Vision reads captions and labels objects. TinyCLIP 40M turns each image into a 2 KB visual embedding on your Mac, including earlier imports on first launch. Search for an English description like “annoyed cat” even if the file is named `IMG_1234.png`. Names, captions and labels rank ahead of visual matches. Short or highly fragmented queries use text matching alone. Bookmarks match their names and tags only.
+
+The first build downloads about 90 MB of [TinyCLIP Core ML models](https://huggingface.co/abhinavmathur/keeplo-tinyclip-coreml) and tokenizer files. Quip verifies pinned SHA-256 checksums, compiles the models locally and bundles them with the app. Visual search works offline. See [model credits and licenses](models/NOTICE.txt).
 
 Quip uses macOS App Sandbox with read-only access to files you choose and outgoing network access for MemeStack. It stores the library in `~/Library/Containers/app.quip.memes/Data/Library/Application Support/Quip`. Earlier builds used `~/Library/Application Support/Quip`. Quip leaves that folder untouched. To bring old images into the new library, select them with **+**. Bookmarks, favorites and usage counts don’t transfer.
 
@@ -58,8 +60,8 @@ With Blood 0.0.22 on your PATH, run `./build.sh` to link the Blood search librar
 After building, run the native image checks on macOS without a MemeStack key:
 
 ```sh
-clang -fobjc-arc -Ibuild -Inative tests/images.m native/Library.m build/quip.a \
-  -framework AppKit -framework Vision -framework NaturalLanguage -framework ImageIO \
+clang -fobjc-arc -Ibuild -Inative tests/images.m native/Library.m native/TinyCLIP.m build/quip.a \
+  -framework AppKit -framework Vision -framework CoreML -framework ImageIO \
   -framework CoreGraphics -framework UniformTypeIdentifiers -framework Foundation \
   -o build/test-images && build/test-images
 ```
