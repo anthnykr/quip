@@ -33,6 +33,7 @@ Quip copies images into its sandbox and shows the newest imports first in **My L
 Quip uses macOS App Sandbox with read-only access to files you choose and outgoing network access for MemeStack. It stores the library in `~/Library/Containers/app.quip.memes/Data/Library/Application Support/Quip`. Earlier builds used `~/Library/Application Support/Quip`. Quip leaves that folder untouched. To bring old images into the new library, select them with **+**. Bookmarks, favorites and usage counts don’t transfer.
 
 - Use the arrows to move, Return to copy a PNG, Escape to dismiss and Command + V to paste in the original app.
+- Right-click or Control-click the menu bar icon to open **Settings…** or **Quit Quip**.
 - Right-click a meme to add it to **Favorites**, rename it or remove it. Removing a meme deletes only Quip’s copy. The library sorts by copy count, then newest first.
 - Hide the Dock and menu bar icons independently. A working shortcut lets you hide both. Opening Quip again from Finder also brings it back.
 

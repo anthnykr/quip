@@ -141,6 +141,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     status.button.toolTip = @"Quip";
     status.button.target = self;
     status.button.action = @selector(toggle:);
+    [status.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     [self visibility];
     panel = [[PickerPanel alloc]
         initWithContentRect:NSMakeRect(0, 0, 560, 436)
@@ -215,10 +216,27 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)toggle:(id)sender {
     if (modal)
         return;
+    NSEvent *event = NSApp.currentEvent;
+    if (sender &&
+        (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl))) {
+        if (panel.isVisible)
+            [self hide];
+        NSMenu *menu = [NSMenu new];
+        [menu addItemWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@","].target = self;
+        [menu addItem:NSMenuItem.separatorItem];
+        [menu addItemWithTitle:@"Quit Quip" action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
+        NSRect frame = status.button.window.frame;
+        [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(frame), NSMinY(frame)) inView:nil];
+        return;
+    }
     if (panel.isVisible)
         [self hide];
     else
         [self show:sender != nil];
+}
+- (void)openSettings:(id)sender {
+    [self showSettings];
+    [self show:YES];
 }
 - (void)hide {
     [debounce invalidate];
