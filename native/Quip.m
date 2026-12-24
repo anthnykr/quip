@@ -10,6 +10,19 @@ static NSColor *accent, *muted;
 static NSImage *symbol(NSString *name) {
     return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
 }
+@interface MemeTile : NSButton
+@property NSButton *bookmark;
+@property NSButton *sourceLink;
+@property BOOL requested;
+@end
+@implementation MemeTile
+- (void)mouseEntered:(NSEvent *)event {
+    self.bookmark.hidden = NO;
+}
+- (void)mouseExited:(NSEvent *)event {
+    self.bookmark.hidden = self.bookmark.enabled;
+}
+@end
 static NSTextField *label(NSView *view, NSRect frame, NSString *text, CGFloat size, NSColor *color) {
     NSTextField *field = [NSTextField labelWithString:text];
     field.frame = frame;
@@ -78,15 +91,16 @@ static void line(NSView *view, CGFloat y) {
     PickerPanel *panel;
     Surface *pickerView, *grid, *settings;
     NSScrollView *scroll;
-    NSTextField *search, *footer, *notice;
+    NSTextField *search, *footer, *notice, *shortcutNotice;
     NSSecureTextField *keyField;
     NSButton *recorder;
-    NSMutableArray<NSButton *> *tabs, *tiles;
+    NSMutableArray<NSButton *> *tabs;
+    NSMutableArray<MemeTile *> *tiles;
     Library *library;
     MemeStack *cloud;
     NSArray *results;
     NSUInteger selected, tab, localCount;
-    BOOL recording, modal, onboarding, searching;
+    BOOL recording, modal, onboarding, searching, showingImports;
     EventHotKeyRef hotkey;
     NSTimer *debounce;
 }
@@ -113,6 +127,9 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     cloud = [MemeStack new];
     library = [Library new];
     __weak Quip *weak = self;
+    cloud.expired = ^{
+        [weak clearOnlineResults];
+    };
     library.changed = ^(NSString *message) {
         [weak libraryUpdated:message];
     };
@@ -178,6 +195,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     return NO;
 }
 - (void)show:(BOOL)fromMenu {
+    [cloud checkExpiry];
     NSScreen *screen = fromMenu ? status.button.window.screen : NSScreen.mainScreen;
     NSRect bounds = screen.visibleFrame;
     CGFloat x = NSMidX(bounds) - 280, y = NSMidY(bounds) + 250;
@@ -208,6 +226,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     recording = NO;
     keyField.stringValue = @"";
     [panel orderOut:nil];
+    [self clearGrid];
+    showingImports = NO;
     if (onboarding)
         [self showSettings];
     if (!onboarding) {
@@ -285,6 +305,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         .alignment = NSTextAlignmentRight;
 }
 - (void)switchTab:(NSButton *)sender {
+    showingImports = NO;
     if (tab != 0 && sender.tag == 0)
         search.stringValue = @""; // Don't send a private search when switching back to All.
     tab = sender.tag;
@@ -298,9 +319,20 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)libraryUpdated:(NSString *)message {
     if (!panel.isVisible || panel.contentView != pickerView)
         return;
-    [self refresh];
+    if (tab != 0 || !searching)
+        [self refresh];
     if (message)
         footer.stringValue = message;
+}
+- (void)clearGrid {
+    tiles = nil;
+    results = nil;
+    grid.subviews = @[];
+}
+- (void)clearOnlineResults {
+    [self clearGrid];
+    if (panel.isVisible && panel.contentView == pickerView)
+        [self refresh];
 }
 - (void)refresh {
     [debounce invalidate];
@@ -315,7 +347,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
                                           : @"Search your memes…";
     NSString *q =
         [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSArray *local = [library matches:q favorites:tab == 1];
+    NSArray *local =
+        showingImports && tab == 2 && !q.length ? library.items.copy : [library matches:q favorites:tab == 1];
     searching = q.length > 0;
     tiles = nil;
     localCount = local.count;
@@ -329,7 +362,15 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     void (^fetch)(NSTimer *) = ^(NSTimer *timer) {
         [self->cloud search:q
                  completion:^(NSArray *items, NSString *error) {
-                     [self render:[local arrayByAddingObjectsFromArray:items] message:error];
+                     NSMutableArray *combined = local.mutableCopy;
+                     for (NSDictionary *card in items) {
+                         NSDictionary *saved = [self->library bookmark:card[@"id"]];
+                         if (saved)
+                             [self->cloud remember:card];
+                         if (!saved || ![local containsObject:saved])
+                             [combined addObject:card];
+                     }
+                     [self render:combined message:error];
                  }];
     };
     if (q.length)
@@ -354,9 +395,22 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         label(grid, NSMakeRect(5, localHeight + 3, 320, 20),
               searching ? @"From MemeStack" : @"Trending on MemeStack", 12, muted);
         footer.stringValue =
-            [NSString stringWithFormat:@"%lu local  ·  %lu on MemeStack", localCount, remoteCount];
+            [NSString stringWithFormat:@"%lu in library  ·  %lu on MemeStack", localCount, remoteCount];
     } else if (items.count && message)
         footer.stringValue = message;
+    if (tab == 2 && library.importing) {
+        footer.stringValue = [NSString stringWithFormat:@"Importing %lu remaining…", library.importing];
+        if (!items.count) {
+            NSProgressIndicator *spinner =
+                [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(252, 88, 32, 32)];
+            spinner.style = NSProgressIndicatorStyleSpinning;
+            [grid addSubview:spinner];
+            [spinner startAnimation:nil];
+            label(grid, NSMakeRect(8, 135, 520, 26), @"Adding to My Library…", 17, NSColor.whiteColor)
+                .alignment = NSTextAlignmentCenter;
+            return;
+        }
+    }
     if (!items.count) {
         BOOL onlineNotice = message != nil;
         BOOL start = !message && !searching && tab != 1;
@@ -407,8 +461,14 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         CGFloat x = 3 + position % 4 * stride,
                 y = 2 +
                     (i < localCount ? position / 4 * 136 : localHeight + 26 + position / 4 * remoteStride);
-        NSButton *tile = button(grid, NSMakeRect(x, y, stride - 6, i < localCount ? 128 : remoteHeight), @"",
-                                nil, @selector(pick:));
+        MemeTile *tile = [[MemeTile alloc]
+            initWithFrame:NSMakeRect(x, y, stride - 6, i < localCount ? 128 : remoteHeight)];
+        tile.bordered = NO;
+        tile.title = @"";
+        tile.target = self;
+        tile.action = @selector(pick:);
+        tile.focusRingType = NSFocusRingTypeNone;
+        [grid addSubview:tile];
         tile.tag = i;
         tile.wantsLayer = YES;
         tile.layer.cornerRadius = 11;
@@ -419,27 +479,50 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         tile.toolTip = item[@"title"];
         [tile setAccessibilityLabel:item[@"title"]];
         [tiles addObject:tile];
-        if (item[@"page"]) {
+        if (item[@"page"] || item[@"postID"]) {
             tile.image = nil;
-            NSButton *link = button(grid, NSMakeRect(x, y + remoteHeight, stride - 6, 19), @"via MemeStack",
-                                    nil, @selector(attribution:));
+            NSButton *link =
+                button(grid, NSMakeRect(x, NSMaxY(tile.frame) - (item[@"postID"] ? 21 : 0), stride - 6, 19),
+                       @"via MemeStack", nil, @selector(attribution:));
             link.tag = i;
             link.font = [NSFont systemFontOfSize:11];
+            tile.sourceLink = link;
+            if (item[@"postID"]) {
+                link.image = symbol(@"globe");
+                link.imagePosition = NSImageLeft;
+                link.imageHugsTitle = YES;
+                link.wantsLayer = YES;
+                link.layer.backgroundColor = [NSColor colorWithWhite:.1 alpha:.93].CGColor;
+                link.contentTintColor = NSColor.whiteColor;
+            }
+        }
+        if (item[@"page"]) {
+            [self configureBookmark:tile];
         } else {
             NSMenu *menu = [NSMenu new];
             BOOL star = [item[@"star"] boolValue];
             for (NSString *title in @[
-                     star ? @"Remove from Favorites" : @"Add to Favorites", @"Rename…",
-                     @"Remove from Library…"
+                     star ? @"Remove from Favorites" : @"Add to Favorites",
+                     item[@"postID"] ? @"Rename and Edit Tags…" : @"Rename…", @"Remove from Library…"
                  ]) {
                 NSMenuItem *option = [menu addItemWithTitle:title action:@selector(edit:) keyEquivalent:@""];
                 option.target = self;
                 option.representedObject = item;
             }
             tile.menu = menu;
+            if (!item[@"words"]) {
+                NSProgressIndicator *spinner =
+                    [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(7, 101, 19, 19)];
+                spinner.style = NSProgressIndicatorStyleSpinning;
+                spinner.toolTip = @"Indexing for search. You can copy this image now.";
+                [tile addSubview:spinner];
+                [spinner startAnimation:nil];
+                if (tab == 2 && !library.importing)
+                    footer.stringValue = @"Ready to copy · Indexing for search…";
+            }
             if (star) {
                 NSImageView *badge = [NSImageView imageViewWithImage:symbol(@"star.circle.fill")];
-                badge.frame = NSMakeRect(101, 101, 22, 22);
+                badge.frame = NSMakeRect(NSWidth(tile.bounds) - 27, 5, 22, 22);
                 badge.contentTintColor = accent;
                 [tile addSubview:badge];
             }
@@ -448,13 +531,116 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     [self highlight:NO];
     [self loadVisibleImages];
 }
+- (void)configureBookmark:(MemeTile *)tile {
+    BOOL saved = [library bookmark:results[tile.tag][@"id"]] != nil;
+    if (!tile.bookmark) {
+        tile.bookmark =
+            button(tile, NSMakeRect(NSWidth(tile.bounds) - 34, NSHeight(tile.bounds) - 34, 28, 28), @"",
+                   @"bookmark", @selector(saveBookmark:));
+        tile.bookmark.tag = tile.tag;
+        tile.bookmark.wantsLayer = YES;
+        tile.bookmark.layer.cornerRadius = 8;
+        tile.bookmark.layer.backgroundColor = [NSColor colorWithWhite:.08 alpha:.88].CGColor;
+        [tile addTrackingArea:[[NSTrackingArea alloc]
+                                  initWithRect:NSZeroRect
+                                       options:NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited |
+                                               NSTrackingInVisibleRect
+                                         owner:tile
+                                      userInfo:nil]];
+    }
+    NSString *title = saved ? @"Saved in My Library" : @"Save to My Library";
+    tile.bookmark.toolTip = title;
+    [tile.bookmark setAccessibilityLabel:title];
+    tile.bookmark.image = symbol(saved ? @"bookmark.fill" : @"bookmark");
+    tile.bookmark.contentTintColor = saved ? accent : NSColor.whiteColor;
+    tile.bookmark.enabled = !saved;
+    tile.bookmark.hidden = !saved;
+    tile.menu = [NSMenu new];
+    tile.menu.autoenablesItems = NO;
+    NSMenuItem *option = [tile.menu addItemWithTitle:title action:@selector(saveBookmark:) keyEquivalent:@""];
+    option.tag = tile.tag;
+    option.target = self;
+    option.enabled = !saved;
+}
+- (void)saveBookmark:(id)sender {
+    MemeTile *tile = tiles[[sender tag]];
+    NSDictionary *card = results[tile.tag];
+    if ([self bookmarkDialog:card] && [tiles containsObject:tile]) {
+        [cloud remember:card];
+        [self configureBookmark:tile];
+        footer.stringValue = @"Saved to My Library";
+    }
+}
+- (BOOL)bookmarkDialog:(NSDictionary *)item {
+    BOOL adding = item[@"id"] != nil;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = adding ? @"Save to My Library" : @"Edit bookmark";
+    alert.informativeText =
+        @"Quip saves a link and loads the image from MemeStack. The bookmark name and tags stay on this Mac.";
+    NSView *fields = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 290, 62)];
+    NSTextField *name = [NSTextField textFieldWithString:adding ? search.stringValue : item[@"title"]];
+    name.placeholderString = @"Bookmark name";
+    name.frame = NSMakeRect(0, 34, 290, 26);
+    NSTextField *tags = [NSTextField textFieldWithString:item[@"words"] ?: @""];
+    tags.placeholderString = @"Tags (optional)";
+    tags.frame = NSMakeRect(0, 0, 290, 26);
+    [fields addSubview:name];
+    [fields addSubview:tags];
+    alert.accessoryView = fields;
+    alert.window.initialFirstResponder = name;
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    modal = YES;
+    [NSApp activate];
+    BOOL accepted = [alert runModal] == NSAlertFirstButtonReturn;
+    modal = NO;
+    [panel makeKeyAndOrderFront:nil];
+    if (!accepted)
+        return NO;
+    NSString *title =
+        [name.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!title.length)
+        title =
+            adding ? [NSString stringWithFormat:@"Bookmark %lu", library.items.count + 1] : item[@"title"];
+    if (adding)
+        return [library addBookmark:item[@"id"] title:title tags:tags.stringValue];
+    NSMutableDictionary *saved = [library bookmark:item[@"postID"]];
+    saved[@"title"] = title;
+    saved[@"words"] = tags.stringValue;
+    return [library save];
+}
 - (void)loadVisibleImages {
     NSRect visible = NSInsetRect(scroll.contentView.bounds, 0, -136);
-    for (NSButton *tile in tiles) {
-        if (tile.tag >= localCount) {
-            if (!tile.image && NSIntersectsRect(scroll.contentView.bounds, tile.frame)) {
-                tile.image = symbol(@"photo");
-                [cloud thumbnail:results[tile.tag][@"thumb"]
+    NSMutableArray *missing = [NSMutableArray array];
+    for (MemeTile *tile in tiles) {
+        NSDictionary *item = results[tile.tag];
+        if (tile.sourceLink) {
+            if (tile.image || !NSIntersectsRect(scroll.contentView.bounds, tile.frame))
+                continue;
+            NSDictionary *card = item[@"postID"] ? [cloud card:item[@"postID"]] : item;
+            tile.sourceLink.enabled = card != nil;
+            if (!card) {
+                tile.imagePosition = NSNoImage;
+                tile.title = item[@"title"];
+                tile.lineBreakMode = NSLineBreakByTruncatingTail;
+                if (!tile.requested) {
+                    tile.requested = YES;
+                    [missing addObject:item[@"postID"]];
+                }
+                continue;
+            }
+            tile.title = @"";
+            tile.imagePosition = NSImageOnly;
+            tile.image = symbol(@"photo");
+            if (![card[@"thumb"] length] || [card[@"credit"] length]) {
+                tile.imagePosition = NSNoImage;
+                tile.title = [NSString
+                    stringWithFormat:@"%@ ↗", [card[@"credit"] length] ? card[@"credit"] : item[@"title"]];
+                tile.font = [NSFont systemFontOfSize:11];
+                tile.lineBreakMode = NSLineBreakByWordWrapping;
+                tile.toolTip = [tile.title stringByAppendingString:@" · Open on MemeStack"];
+            } else {
+                [cloud thumbnail:card[@"thumb"]
                       completion:^(NSImage *image) {
                           tile.image = image ?: symbol(@"exclamationmark.triangle");
                       }];
@@ -465,6 +651,14 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             tile.image = [library thumbnail:results[tile.tag]];
         } else
             tile.image = nil;
+    }
+    if (missing.count && cloud.hasKey) {
+        [cloud resolve:missing
+            completion:^(NSString *error) {
+                [self loadVisibleImages];
+                if (error && self->tiles.count)
+                    self->footer.stringValue = error;
+            }];
     }
 }
 - (void)highlight:(BOOL)reveal {
@@ -480,15 +674,28 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     }
 }
 - (void)attribution:(NSButton *)b {
-    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:results[b.tag][@"page"]]];
+    NSDictionary *item = results[b.tag];
+    NSDictionary *card = item[@"postID"] ? [cloud card:item[@"postID"]] : item;
+    if (card[@"page"])
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:card[@"page"]]];
 }
 - (void)pick:(NSButton *)b {
     NSMutableDictionary *item = results[b.tag];
-    if (item[@"page"]) {
+    if (item[@"page"] || item[@"postID"]) {
+        NSDictionary *card = item[@"postID"] ? [cloud card:item[@"postID"]] : item;
+        if (!card) {
+            footer.stringValue = cloud.hasKey ? @"Bookmark unavailable. Try again later."
+                                              : @"Add a MemeStack key in Settings.";
+            return;
+        }
+        if (![card[@"full"] length] || [card[@"credit"] length]) {
+            [self attribution:b];
+            return;
+        }
         footer.stringValue = @"Downloading…";
-        [cloud image:item[@"full"]
+        [cloud image:card[@"full"]
             completion:^(NSImage *image) {
-                [self copyImage:image local:nil];
+                [self copyImage:image local:[self->library bookmark:card[@"id"]]];
             }];
     } else
         [self copyImage:[[NSImage alloc] initWithContentsOfURL:[library file:item]] local:item];
@@ -519,10 +726,10 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 }
 - (void)addFiles:(NSArray *)files {
     tab = 2;
+    showingImports = YES;
     search.stringValue = @"";
-    [self refresh];
-    footer.stringValue = @"Indexing images…";
     [library importFiles:files];
+    [self refresh];
 }
 - (void)choose {
     NSOpenPanel *dialog = NSOpenPanel.openPanel;
@@ -538,7 +745,9 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 }
 - (void)edit:(NSMenuItem *)action {
     NSMutableDictionary *item = action.representedObject;
-    if ([action.title hasSuffix:@"Favorites"]) {
+    if (item[@"postID"] && [action.title hasPrefix:@"Rename"]) {
+        [self bookmarkDialog:item];
+    } else if ([action.title hasSuffix:@"Favorites"]) {
         item[@"star"] = @(![item[@"star"] boolValue]);
         [library save];
     } else {
@@ -551,7 +760,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             alert.accessoryView = field;
             alert.window.initialFirstResponder = field;
         } else
-            alert.informativeText = @"The original file will stay on your Mac.";
+            alert.informativeText = item[@"postID"] ? @"Only the bookmark and your tags will be removed."
+                                                    : @"The original file will stay on your Mac.";
         [alert addButtonWithTitle:rename ? @"Save" : @"Remove"];
         [alert addButtonWithTitle:@"Cancel"];
         modal = YES;
@@ -573,6 +783,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)showSettings {
     [debounce invalidate];
     [cloud cancel];
+    [self clearGrid];
     recording = NO;
     settings = [self surface];
     panel.contentView = settings;
@@ -585,7 +796,9 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     done.layer.backgroundColor = accent.CGColor;
     done.contentTintColor = NSColor.blackColor;
     line(settings, 63);
-    label(settings, NSMakeRect(23, 82, 280, 21), @"Open Quip from anywhere", 14, NSColor.whiteColor);
+    label(settings, NSMakeRect(23, 75, 280, 21), @"Open Quip from anywhere", 14, NSColor.whiteColor);
+    shortcutNotice = label(settings, NSMakeRect(23, 96, 345, 20),
+                           hotkey ? @"" : @"Shortcut unavailable. Choose another.", 12, accent);
     recorder = button(settings, NSMakeRect(370, 75, 165, 32), [prefs stringForKey:@"shortcut"], @"keyboard",
                       @selector(record));
     recorder.wantsLayer = YES;
@@ -609,7 +822,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     button(settings, NSMakeRect(401, 248, 137, 29), @"Get a free key ↗", nil, @selector(getKey))
         .contentTintColor = accent;
     label(settings, NSMakeRect(23, 279, 510, 21),
-          @"With a key, Quip sends searches in All to MemeStack. Other tabs stay offline.", 13, muted);
+          @"Only All sends searches to MemeStack. Bookmark previews use online IDs.", 13, muted);
     keyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(24, 310, 340, 29)];
     keyField.placeholderString =
         cloud.hasKey ? @"Saved in Keychain · Enter a replacement" : @"Paste your API key";
@@ -619,8 +832,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         accent;
     button(settings, NSMakeRect(452, 308, 85, 30), @"Remove", nil, @selector(removeKey)).enabled =
         cloud.hasKey;
-    notice = label(settings, NSMakeRect(23, 352, 513, 22),
-                   hotkey ? @"" : @"Shortcut unavailable. Click the keyboard to choose another.", 13, accent);
+    notice = label(settings, NSMakeRect(23, 352, 513, 22), @"", 13, accent);
     line(settings, 385);
     button(settings, NSMakeRect(12, 393, 99, 32), @"Quit Quip", nil, @selector(quit));
     label(settings, NSMakeRect(395, 402, 140, 20), @"Quip   0.1.0", 12, muted).alignment =
@@ -675,7 +887,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     NSString *key = toggle.tag ? @"dock" : @"menu";
     if (!toggle.state && !hotkey && ![prefs boolForKey:toggle.tag ? @"menu" : @"dock"]) {
         toggle.state = YES;
-        notice.stringValue = @"Set a working shortcut before hiding both icons.";
+        shortcutNotice.stringValue = @"Set a working shortcut before hiding both icons.";
         return;
     }
     [prefs setBool:toggle.state forKey:key];
@@ -684,7 +896,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 - (void)record {
     recording = YES;
     recorder.title = @"Press shortcut";
-    notice.stringValue = @"Include Control, Option or Command. Esc cancels.";
+    shortcutNotice.stringValue = @"Include Control, Option or Command. Esc cancels.";
 }
 - (void)done {
     if (keyField.stringValue.length) {
@@ -709,7 +921,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         if (code == kVK_Escape) {
             recording = NO;
             recorder.title = [prefs stringForKey:@"shortcut"];
-            notice.stringValue = @"";
+            shortcutNotice.stringValue = hotkey ? @"" : @"Shortcut unavailable. Choose another.";
             return YES;
         }
         UInt32 mods = 0;
@@ -733,12 +945,12 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         if (!(mods & (controlKey | optionKey | cmdKey)) ||
             !(code == kVK_Space ||
               [key rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location != NSNotFound)) {
-            notice.stringValue = @"Use a modifier with a letter, digit or Space.";
+            shortcutNotice.stringValue = @"Use a modifier with a letter, digit or Space.";
             return YES;
         }
         [name appendString:code == kVK_Space ? @"Space" : key.uppercaseString];
         if (![self bind:(UInt32)code mods:mods]) {
-            notice.stringValue = @"Shortcut already in use. Try another.";
+            shortcutNotice.stringValue = @"Shortcut already in use. Try another.";
             return YES;
         }
         [prefs setInteger:code forKey:@"code"];
@@ -746,7 +958,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         [prefs setObject:name forKey:@"shortcut"];
         recording = NO;
         recorder.title = name;
-        notice.stringValue = @"Shortcut saved.";
+        shortcutNotice.stringValue = @"Shortcut saved.";
         return YES;
     }
     if (flags & NSEventModifierFlagCommand) {

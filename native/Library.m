@@ -37,7 +37,7 @@ static NSString *normalized(NSString *text) {
     NSCache *images;
     NSMutableDictionary *vectors;
     NLEmbedding *embedding, *queryModel;
-    NSOperationQueue *worker;
+    NSOperationQueue *worker, *imports;
 }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -54,23 +54,47 @@ static NSString *normalized(NSString *text) {
         vectors = [NSMutableDictionary dictionary];
         worker = [NSOperationQueue new];
         worker.maxConcurrentOperationCount = 1;
+        imports = [NSOperationQueue new];
+        imports.maxConcurrentOperationCount = 1;
         [worker addOperationWithBlock:^{
             self->embedding = [NLEmbedding sentenceEmbeddingForLanguage:NLLanguageEnglish];
         }];
         [self indexText];
+        for (NSMutableDictionary *item in _items)
+            if (item[@"file"] && !item[@"words"])
+                [self analyze:item];
     }
     return self;
 }
 - (NSURL *)file:(NSDictionary *)item {
     return [root URLByAppendingPathComponent:item[@"file"]];
 }
-- (void)save {
-    if (![_items writeToURL:indexURL atomically:YES])
+- (BOOL)save {
+    if (![_items writeToURL:indexURL atomically:YES]) {
         self.changed(@"Couldn’t save your library");
+        return NO;
+    }
     [self indexText];
+    return YES;
+}
+- (NSMutableDictionary *)bookmark:(NSString *)postID {
+    for (NSMutableDictionary *item in _items)
+        if ([item[@"postID"] isEqual:postID])
+            return item;
+    return nil;
+}
+- (BOOL)addBookmark:(NSString *)postID title:(NSString *)title tags:(NSString *)tags {
+    if ([self bookmark:postID])
+        return YES;
+    NSMutableDictionary *item = [@{@"postID" : postID, @"title" : title, @"words" : tags} mutableCopy];
+    [_items insertObject:item atIndex:0];
+    if ([self save])
+        return YES;
+    [_items removeObject:item];
+    return NO;
 }
 - (void)remove:(NSMutableDictionary *)item {
-    if (![NSFileManager.defaultManager removeItemAtURL:[self file:item] error:nil]) {
+    if (!item[@"postID"] && ![NSFileManager.defaultManager removeItemAtURL:[self file:item] error:nil]) {
         self.changed(@"Couldn’t remove image");
         return;
     }
@@ -87,11 +111,12 @@ static NSString *normalized(NSString *text) {
     return image;
 }
 - (void)importFiles:(NSArray<NSURL *> *)files {
-    [worker addOperationWithBlock:^{
+    _importing += files.count;
+    [imports addOperationWithBlock:^{
         NSUInteger skipped = 0;
         for (NSURL *url in files)
             @autoreleasepool {
-                NSImage *image = StillImage(url, 1280);
+                NSImage *image = StillImage(url, 320);
                 if (!image) {
                     skipped++;
                     continue;
@@ -102,37 +127,54 @@ static NSString *normalized(NSString *text) {
                     skipped++;
                     continue;
                 }
-                VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
-                VNClassifyImageRequest *classify = [VNClassifyImageRequest new];
-                VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
-                    initWithCGImage:[image CGImageForProposedRect:NULL context:nil hints:nil]
-                            options:@{}];
-                [handler performRequests:@[ ocr, classify ] error:nil];
-                NSMutableArray *words = [NSMutableArray array];
-                for (VNRecognizedTextObservation *line in ocr.results) {
-                    NSString *text = [line topCandidates:1].firstObject.string;
-                    if (text)
-                        [words addObject:text];
-                }
-                for (VNClassificationObservation *label in classify.results) {
-                    if (label.confidence > .15)
-                        [words addObject:label.identifier];
-                }
-                NSMutableDictionary *item = [@{
-                    @"file" : name,
-                    @"title" : url.lastPathComponent.stringByDeletingPathExtension,
-                    @"words" : [words componentsJoinedByString:@" "]
-                } mutableCopy];
+                NSMutableDictionary *item =
+                    [@{@"file" : name, @"title" : url.lastPathComponent.stringByDeletingPathExtension}
+                        mutableCopy];
                 [[NSOperationQueue mainQueue] addOperationWithBlock:^{
+                    self->_importing--;
+                    [self->images setObject:image forKey:name];
                     [self.items insertObject:item atIndex:0];
-                    [self save];
-                    self.changed(nil);
+                    if ([self save])
+                        self.changed(nil);
+                    [self analyze:item];
                 }];
             }
+        if (skipped)
+            [[NSOperationQueue mainQueue] addOperationWithBlock:^{
+                self->_importing -= skipped;
+                self.changed([NSString stringWithFormat:@"Skipped %lu unsupported or unreadable", skipped]);
+            }];
+    }];
+}
+- (void)analyze:(NSMutableDictionary *)item {
+    NSURL *url = [self file:item];
+    [worker addOperationWithBlock:^{
+        NSImage *image = StillImage(url, 1280);
+        VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
+        VNClassifyImageRequest *classify = [VNClassifyImageRequest new];
+        VNImageRequestHandler *handler =
+            image ? [[VNImageRequestHandler alloc] initWithCGImage:[image CGImageForProposedRect:NULL
+                                                                                         context:nil
+                                                                                           hints:nil]
+                                                           options:@{}]
+                  : nil;
+        BOOL success = [handler performRequests:@[ ocr, classify ] error:nil];
+        NSMutableArray *words = [NSMutableArray array];
+        for (VNRecognizedTextObservation *line in ocr.results) {
+            NSString *text = [line topCandidates:1].firstObject.string;
+            if (text)
+                [words addObject:text];
+        }
+        for (VNClassificationObservation *label in classify.results) {
+            if (label.confidence > .15)
+                [words addObject:label.identifier];
+        }
         [[NSOperationQueue mainQueue] addOperationWithBlock:^{
-            self.changed(
-                skipped ? [NSString stringWithFormat:@"Skipped %lu unreadable or unsupported files", skipped]
-                        : @"Import complete");
+            if ([self.items indexOfObjectIdenticalTo:item] == NSNotFound)
+                return;
+            item[@"words"] = [words componentsJoinedByString:@" "];
+            if ([self save])
+                self.changed(success ? nil : @"Imported. Search by name only.");
         }];
     }];
 }
@@ -148,6 +190,8 @@ static NSString *normalized(NSString *text) {
 }
 - (void)indexText {
     for (NSDictionary *item in _items) {
+        if (!item[@"words"])
+            continue;
         NSString *text = normalized([NSString stringWithFormat:@"%@ %@", item[@"title"], item[@"words"]]);
         if (vectors[text])
             continue;
@@ -178,7 +222,8 @@ static NSString *normalized(NSString *text) {
     NSMutableData *order = [NSMutableData dataWithLength:count * sizeof(uint64_t)];
     for (NSUInteger i = 0; i < count; i++) {
         NSDictionary *item = source[i];
-        NSString *text = normalized([NSString stringWithFormat:@"%@ %@", item[@"title"], item[@"words"]]);
+        NSString *text =
+            normalized([NSString stringWithFormat:@"%@ %@", item[@"title"], item[@"words"] ?: @""]);
         [rows addObject:text];
         NSData *v = vectors[text];
         if (queryVector)

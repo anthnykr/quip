@@ -5,11 +5,15 @@ priv struct Media { url: str }
 @derive(std.Json)
 priv struct Formats { tinygif: Media, gif: Media }
 @derive(std.Json)
-priv struct ResultImage { itemurl: str, content_description: str, media_formats: Formats }
+priv struct Rights { source: str, attribution: str, attribution_required: bool }
+@derive(std.Json)
+priv struct Metadata { rights: Option<Rights> }
+@derive(std.Json)
+priv struct ResultImage { id: str, itemurl: str, content_description: str, media_formats: Formats, memestack: Option<Metadata> }
 @derive(std.Json)
 priv struct Response { results: Vec<ResultImage> }
 @derive(std.Json)
-priv struct Card { page: str, title: str, thumb: str, full: str }
+priv struct Card { id: str, page: str, title: str, thumb: str, full: str, credit: str }
 
 // The v2 API uses Tenor field names even for its static PNG, JPEG and WebP files.
 priv fn cards(json: str) -> str fails { std.json.Bad } {
@@ -18,10 +22,18 @@ priv fn cards(json: str) -> str fails { std.json.Bad } {
     for item in response.results {
         let thumb = item.media_formats.tinygif.url
         let full = item.media_formats.gif.url
-        if item.itemurl.starts_with("https://memestack.ai/")
+        if !item.id.is_empty() && !item.id.contains(",") && item.itemurl.starts_with("https://memestack.ai/")
             && thumb.starts_with("https://api.memestack.ai/")
             && full.starts_with("https://api.memestack.ai/") {
-            list.push(Card { page: item.itemurl.clone(), title: item.content_description.clone(), thumb: thumb.clone(), full: full.clone() })
+            let allow = false
+            let credit = ""
+            if item.memestack is .Some(meta) {
+                if meta.rights is .Some(rights) {
+                    allow = rights.source == "community" || rights.source == "publisher"
+                    if rights.attribution_required { credit = rights.attribution.clone() }
+                }
+            }
+            list.push(Card { id: item.id.clone(), page: item.itemurl.clone(), title: item.content_description.clone(), thumb: if allow { thumb.clone() } else { "" }, full: if allow { full.clone() } else { "" }, credit: credit })
         }
     }
     std.json.encode(list)
@@ -39,5 +51,10 @@ pub fn read_cards(input: [u8], mut buffer: [u8]) -> u64 {
 test "v2 results preserve attribution and reject foreign image hosts" {
     let sample = "{\"next\":\"2\",\"results\":[{\"id\":\"1\",\"itemurl\":\"https://memestack.ai/gallery/1\",\"content_description\":\"cat\",\"media_formats\":{\"gif\":{\"url\":\"https://api.memestack.ai/1\"},\"tinygif\":{\"url\":\"https://api.memestack.ai/t\"}}}]}"
     assert cards(sample)?.contains("https://memestack.ai/gallery/1")
+    assert !cards(sample)?.contains("api.memestack.ai")
+    let creator = sample.replace("\"id\":", "\"memestack\":{\"rights\":{\"source\":\"creator\",\"attribution\":\"Artist\",\"attribution_required\":true}},\"id\":")
+    assert cards(creator)?.contains("Artist")
+    assert !cards(creator)?.contains("api.memestack.ai")
+    assert cards(creator.replace("creator", "community"))?.contains("https://api.memestack.ai/t")
     assert cards(sample.replace("api.memestack.ai", "example.com"))? == "[]"
 }

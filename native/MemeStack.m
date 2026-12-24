@@ -7,7 +7,9 @@
     NSArray *featured;
     void (^featuredCompletion)(NSArray *, NSString *);
     NSURLSessionDataTask *featuredTask;
-    NSUInteger featuredTicket;
+    NSTimer *expiry;
+    NSMutableDictionary *bookmarks;
+    NSMutableSet *pendingIDs;
     NSMutableSet<NSURLSessionDataTask *> *imageTasks;
     NSCache *thumbnails;
     NSUInteger generation;
@@ -17,6 +19,8 @@
         NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         config.timeoutIntervalForRequest = 15;
         config.URLCache = nil;
+        bookmarks = [NSMutableDictionary dictionary];
+        pendingIDs = [NSMutableSet set];
         thumbnails = [NSCache new];
         thumbnails.countLimit = 48;
         imageTasks = [NSMutableSet set];
@@ -43,13 +47,28 @@
         (id)kSecAttrAccount : @"MemeStack"
     };
 }
-- (BOOL)saveKey:(NSString *)value {
+- (void)clearCache {
     [self cancel];
+    [expiry invalidate];
+    expiry = nil;
+    [bookmarks removeAllObjects];
+    [pendingIDs removeAllObjects];
     [featuredTask cancel];
-    featuredTicket = 0;
     featuredTask = nil;
     featured = nil;
     [thumbnails removeAllObjects];
+}
+- (void)checkExpiry {
+    if (expiry && expiry.fireDate.timeIntervalSinceNow <= 0)
+        [self expire];
+}
+- (void)expire {
+    [self clearCache];
+    if (self.expired)
+        self.expired();
+}
+- (BOOL)saveKey:(NSString *)value {
+    [self clearCache];
     NSDictionary *identity = self.identity;
     if (!value.length) {
         OSStatus result = SecItemDelete((__bridge CFDictionaryRef)identity);
@@ -76,11 +95,39 @@
         [task cancel];
     [imageTasks removeAllObjects];
 }
+- (void)remember:(NSDictionary *)card {
+    bookmarks[card[@"id"]] = card;
+}
+- (NSDictionary *)card:(NSString *)postID {
+    return bookmarks[postID];
+}
+- (void)resolve:(NSArray<NSString *> *)ids completion:(void (^)(NSString *))completion {
+    NSMutableArray *missing = [NSMutableArray array];
+    for (NSString *postID in ids) {
+        if (!bookmarks[postID] && ![pendingIDs containsObject:postID]) {
+            [pendingIDs addObject:postID];
+            [missing addObject:postID];
+        }
+    }
+    if (!missing.count)
+        return;
+    [self fetch:nil
+               ids:missing
+        completion:^(NSArray *items, NSString *error) {
+            [self->pendingIDs minusSet:[NSSet setWithArray:missing]];
+            for (NSDictionary *card in items)
+                if ([missing containsObject:card[@"id"]])
+                    [self remember:card];
+            completion(error);
+        }];
+}
 - (void)search:(NSString *)query completion:(void (^)(NSArray *, NSString *))completion {
-    [self cancel];
+    [self fetch:query ids:nil completion:completion];
+}
+- (void)fetch:(NSString *)query ids:(NSArray *)ids completion:(void (^)(NSArray *, NSString *))completion {
     NSUInteger ticket = generation;
     // Keep a pending featured request across picker closes, without updating a stale view.
-    if (!query.length) {
+    if (!ids && !query.length) {
         if (featured) {
             completion(featured, nil);
             return;
@@ -105,12 +152,26 @@
         url.path = @"/v2/search";
         [params addObject:[NSURLQueryItem queryItemWithName:@"q" value:query]];
     }
-    url.queryItems = params;
+    if (ids) {
+        url.path = @"/v2/posts";
+        url.queryItems = @[ [NSURLQueryItem queryItemWithName:@"ids"
+                                                        value:[ids componentsJoinedByString:@","]] ];
+    } else
+        url.queryItems = params;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url.URL];
     [request setValue:[[NSString alloc] initWithData:CFBridgingRelease(secret) encoding:NSUTF8StringEncoding]
         forHTTPHeaderField:@"X-API-Key"];
-    if (!query.length) {
-        featuredTicket = ticket;
+    // One deadline for all in-memory responses, including views retained while hidden.
+    if (!expiry) {
+        expiry = [NSTimer timerWithTimeInterval:24 * 60 * 60
+                                        repeats:NO
+                                          block:^(NSTimer *timer) {
+                                              [self expire];
+                                          }];
+        [NSRunLoop.mainRunLoop addTimer:expiry forMode:NSRunLoopCommonModes];
+    }
+    NSTimer *window = expiry;
+    if (!ids && !query.length) {
         featuredCompletion = completion;
         completion = ^(NSArray *items, NSString *message) {
             if (!message)
@@ -124,7 +185,7 @@
     NSURLSessionDataTask *task = [session
         dataTaskWithRequest:request
           completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-              if (ticket != (query.length ? self->generation : self->featuredTicket))
+              if (window != self->expiry || (query.length && ticket != self->generation))
                   return;
               NSInteger code = [(NSHTTPURLResponse *)response statusCode];
               if (code == 429) {
@@ -146,7 +207,7 @@
           }];
     if (query.length)
         searchTask = task;
-    else
+    else if (!ids)
         featuredTask = task;
     [task resume];
 }
