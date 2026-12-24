@@ -2,6 +2,8 @@
 
 Find a meme by describing it, press Return to copy it, then paste it into your chat. Quip runs on Apple silicon Macs with macOS 15 or newer. Your local library works without an account or API key.
 
+<img src="docs/quip.png" width="554" alt="Quip showing MemeStack results for “hand on shoulder” with the first meme selected">
+
 ## Set up Quip
 
 **Using an AI agent?** Send this to an agent that can run commands on your Mac:
