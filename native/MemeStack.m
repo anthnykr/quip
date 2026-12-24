@@ -4,6 +4,12 @@
 @implementation MemeStack {
     NSURLSession *session;
     NSURLSessionDataTask *searchTask;
+    NSArray *featured;
+    void (^featuredCompletion)(NSArray *, NSString *);
+    NSURLSessionDataTask *featuredTask;
+    NSUInteger featuredTicket;
+    NSMutableSet<NSURLSessionDataTask *> *imageTasks;
+    NSCache *thumbnails;
     NSUInteger generation;
 }
 - (instancetype)init {
@@ -11,6 +17,9 @@
         NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         config.timeoutIntervalForRequest = 15;
         config.URLCache = nil;
+        thumbnails = [NSCache new];
+        thumbnails.countLimit = 48;
+        imageTasks = [NSMutableSet set];
         session = [NSURLSession sessionWithConfiguration:config
                                                 delegate:self
                                            delegateQueue:NSOperationQueue.mainQueue];
@@ -36,6 +45,11 @@
 }
 - (BOOL)saveKey:(NSString *)value {
     [self cancel];
+    [featuredTask cancel];
+    featuredTicket = 0;
+    featuredTask = nil;
+    featured = nil;
+    [thumbnails removeAllObjects];
     NSDictionary *identity = self.identity;
     if (!value.length) {
         OSStatus result = SecItemDelete((__bridge CFDictionaryRef)identity);
@@ -55,12 +69,27 @@
 }
 - (void)cancel {
     generation++;
+    featuredCompletion = nil;
     [searchTask cancel];
     searchTask = nil;
+    for (NSURLSessionDataTask *task in imageTasks)
+        [task cancel];
+    [imageTasks removeAllObjects];
 }
 - (void)search:(NSString *)query completion:(void (^)(NSArray *, NSString *))completion {
     [self cancel];
     NSUInteger ticket = generation;
+    // Keep a pending featured request across picker closes, without updating a stale view.
+    if (!query.length) {
+        if (featured) {
+            completion(featured, nil);
+            return;
+        }
+        if (featuredTask) {
+            featuredCompletion = completion;
+            return;
+        }
+    }
     NSMutableDictionary *keyQuery = self.identity.mutableCopy;
     keyQuery[(id)kSecReturnData] = @YES;
     CFTypeRef secret = NULL;
@@ -68,19 +97,34 @@
         completion(@[], @"Check your MemeStack key in Settings");
         return;
     }
-    NSURLComponents *url = [NSURLComponents componentsWithString:@"https://api.memestack.ai/v2/search"];
-    url.queryItems = @[
-        [NSURLQueryItem queryItemWithName:@"q" value:query],
-        [NSURLQueryItem queryItemWithName:@"kind" value:@"meme"],
-        [NSURLQueryItem queryItemWithName:@"limit" value:@"24"]
-    ];
+    NSURLComponents *url = [NSURLComponents componentsWithString:@"https://api.memestack.ai/v2/featured"];
+    NSMutableArray *params = [NSMutableArray array];
+    [params addObject:[NSURLQueryItem queryItemWithName:@"kind" value:@"meme"]];
+    [params addObject:[NSURLQueryItem queryItemWithName:@"limit" value:@"24"]];
+    if (query.length) {
+        url.path = @"/v2/search";
+        [params addObject:[NSURLQueryItem queryItemWithName:@"q" value:query]];
+    }
+    url.queryItems = params;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url.URL];
     [request setValue:[[NSString alloc] initWithData:CFBridgingRelease(secret) encoding:NSUTF8StringEncoding]
         forHTTPHeaderField:@"X-API-Key"];
-    searchTask = [session
+    if (!query.length) {
+        featuredTicket = ticket;
+        featuredCompletion = completion;
+        completion = ^(NSArray *items, NSString *message) {
+            if (!message)
+                self->featured = items;
+            self->featuredTask = nil;
+            if (self->featuredCompletion)
+                self->featuredCompletion(items, message);
+            self->featuredCompletion = nil;
+        };
+    }
+    NSURLSessionDataTask *task = [session
         dataTaskWithRequest:request
           completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-              if (ticket != self->generation)
+              if (ticket != (query.length ? self->generation : self->featuredTicket))
                   return;
               NSInteger code = [(NSHTTPURLResponse *)response statusCode];
               if (code == 429) {
@@ -98,16 +142,40 @@
               NSMutableData *buffer = [NSMutableData dataWithLength:data.length * 2];
               buffer.length = quip_cards(data.bytes, data.length, buffer.mutableBytes, buffer.length);
               NSArray *items = [NSJSONSerialization JSONObjectWithData:buffer options:0 error:nil];
-              completion(items ?: @[], items ? @"No matching memes" : @"Couldn’t read MemeStack results");
+              completion(items ?: @[], items ? nil : @"Couldn’t read MemeStack results");
           }];
-    [searchTask resume];
+    if (query.length)
+        searchTask = task;
+    else
+        featuredTask = task;
+    [task resume];
+}
+- (void)thumbnail:(NSString *)source completion:(void (^)(NSImage *))completion {
+    NSImage *cached = [thumbnails objectForKey:source];
+    if (cached) {
+        completion(cached);
+        return;
+    }
+    [self image:source
+        completion:^(NSImage *image) {
+            if (image)
+                [self->thumbnails setObject:image forKey:source];
+            completion(image);
+        }];
 }
 - (void)image:(NSString *)source completion:(void (^)(NSImage *))completion {
     NSUInteger ticket = generation;
-    [[session dataTaskWithURL:[NSURL URLWithString:source]
-            completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                if (ticket == self->generation)
-                    completion(!error && data.length < 25000000 ? [[NSImage alloc] initWithData:data] : nil);
-            }] resume];
+    __block __weak NSURLSessionDataTask *pending;
+    NSURLSessionDataTask *task = [session
+          dataTaskWithURL:[NSURL URLWithString:source]
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            if (ticket == self->generation) {
+                [self->imageTasks removeObject:pending];
+                completion(!error && data.length < 25000000 ? [[NSImage alloc] initWithData:data] : nil);
+            }
+        }];
+    pending = task;
+    [imageTasks addObject:task];
+    [task resume];
 }
 @end

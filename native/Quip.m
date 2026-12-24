@@ -44,6 +44,10 @@ static void line(NSView *view, CGFloat y) {
 @property(copy) void (^drop)(NSArray *);
 @end
 @implementation Surface
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor colorWithSRGBRed:.105 green:.106 blue:.122 alpha:1] setFill];
+    NSRectFill(dirtyRect);
+}
 - (BOOL)isFlipped {
     return YES;
 }
@@ -81,8 +85,8 @@ static void line(NSView *view, CGFloat y) {
     Library *library;
     MemeStack *cloud;
     NSArray *results;
-    NSUInteger selected, tab;
-    BOOL recording, modal, onboarding;
+    NSUInteger selected, tab, localCount;
+    BOOL recording, modal, onboarding, searching;
     EventHotKeyRef hotkey;
     NSTimer *debounce;
 }
@@ -185,6 +189,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
                                             MIN(y, NSMaxY(bounds) - 4))];
     [panel makeKeyAndOrderFront:nil];
     if (panel.contentView == pickerView) {
+        [self refresh];
         [panel makeFirstResponder:search];
         [search selectText:nil];
     }
@@ -209,7 +214,6 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         panel.contentView = pickerView;
         search.stringValue = @"";
         tab = 0;
-        [self refresh];
     }
 }
 - (void)windowDidResignKey:(NSNotification *)n {
@@ -221,7 +225,6 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     v.wantsLayer = YES;
     v.layer.cornerRadius = 20;
     v.layer.masksToBounds = YES;
-    v.layer.backgroundColor = [NSColor colorWithSRGBRed:.105 green:.106 blue:.122 alpha:.99].CGColor;
     v.layer.borderColor = [NSColor colorWithWhite:1 alpha:.19].CGColor;
     v.layer.borderWidth = 1;
     return v;
@@ -252,8 +255,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         @"Settings (⌘,)";
     line(pickerView, 61);
     tabs = [NSMutableArray array];
-    NSArray *titles = @[ @"Library", @"Favorites", @"MemeStack" ];
-    NSArray *icons = @[ @"square.grid.2x2", @"star", @"globe" ];
+    NSArray *titles = @[ @"All", @"Favorites", @"My Library" ];
+    NSArray *icons = @[ @"square.grid.2x2", @"star", @"photo.stack" ];
     for (int i = 0; i < 3; i++) {
         NSButton *b = button(pickerView, NSMakeRect(15 + i * 116, 71, 112, 29), titles[i], icons[i],
                              @selector(switchTab:));
@@ -280,9 +283,10 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     footer = label(pickerView, NSMakeRect(18, 407, 248, 20), @"", 12, muted);
     label(pickerView, NSMakeRect(268, 407, 276, 20), @"← ↑ ↓ →  Move     ↩  Copy     esc  Close", 12, muted)
         .alignment = NSTextAlignmentRight;
-    [self refresh];
 }
 - (void)switchTab:(NSButton *)sender {
+    if (tab != 0 && sender.tag == 0)
+        search.stringValue = @""; // Don't send a private search when switching back to All.
     tab = sender.tag;
     [self refresh];
     [panel makeFirstResponder:search];
@@ -292,7 +296,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         [self refresh];
 }
 - (void)libraryUpdated:(NSString *)message {
-    if (tab == 2)
+    if (!panel.isVisible || panel.contentView != pickerView)
         return;
     [self refresh];
     if (message)
@@ -305,56 +309,66 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         b.contentTintColor = b.tag == tab ? accent : muted;
         b.layer.backgroundColor = b.tag == tab ? [accent colorWithAlphaComponent:.11].CGColor : nil;
     }
-    search.placeholderString = tab == 2 ? @"Search MemeStack…" : @"Search your memes…";
+    BOOL online = tab == 0 && cloud.hasKey;
+    search.placeholderString = online     ? @"Search your memes and MemeStack…"
+                               : tab == 1 ? @"Search Favorites…"
+                                          : @"Search your memes…";
     NSString *q =
         [search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (tab != 2) {
-        [self render:[library matches:q favorites:tab == 1]
-               empty:q.length ? @"No matching memes"
-                     : tab    ? @"No favorites yet"
-                              : @"Your meme library"];
-        return;
-    }
-    if (!cloud.hasKey) {
-        [self render:@[] empty:@"Connect MemeStack"];
-        return;
-    }
-    if (!q.length) {
-        [self render:@[] empty:@"Describe a reaction"];
-        return;
-    }
-    [self render:@[] empty:@"Searching MemeStack…"];
-    debounce =
-        [NSTimer scheduledTimerWithTimeInterval:.5
-                                        repeats:NO
-                                          block:^(NSTimer *timer) {
-                                              [self->cloud search:q
-                                                       completion:^(NSArray *items, NSString *message) {
-                                                           [self render:items empty:message];
-                                                       }];
-                                          }];
-}
-- (void)render:(NSArray *)items empty:(NSString *)message {
-    results = items;
+    NSArray *local = [library matches:q favorites:tab == 1];
+    searching = q.length > 0;
+    tiles = nil;
+    localCount = local.count;
     selected = 0;
+    [grid scrollPoint:NSZeroPoint];
+    if (!online) {
+        [self render:local message:nil];
+        return;
+    }
+    [self render:local message:q.length ? @"Searching MemeStack…" : @"Loading trending memes…"];
+    void (^fetch)(NSTimer *) = ^(NSTimer *timer) {
+        [self->cloud search:q
+                 completion:^(NSArray *items, NSString *error) {
+                     [self render:[local arrayByAddingObjectsFromArray:items] message:error];
+                 }];
+    };
+    if (q.length)
+        debounce = [NSTimer scheduledTimerWithTimeInterval:.3 repeats:NO block:fetch];
+    else
+        fetch(nil);
+}
+- (void)render:(NSArray *)items message:(NSString *)message {
+    results = items;
     grid.subviews = @[];
     tiles = [NSMutableArray array];
-    CGFloat height = tab == 2 ? 149 : 136;
-    CGFloat contentHeight = MAX(279, ceil(items.count / 4.0) * height);
+    NSUInteger remoteCount = items.count - localCount;
+    CGFloat localHeight = ceil(localCount / 4.0) * 136;
+    CGFloat remoteHeight = 100, remoteStride = remoteHeight + 24;
+    CGFloat contentHeight =
+        MAX(279, localHeight + (remoteCount ? 26 + ceil(remoteCount / 4.0) * remoteStride : 0));
     scroll.hasVerticalScroller = contentHeight > 279;
     [grid setFrameSize:NSMakeSize(scroll.contentSize.width, contentHeight)];
-    [grid scrollPoint:NSZeroPoint];
-    footer.stringValue = tab == 2 ? @"MemeStack  ·  Online"
-                                  : [NSString stringWithFormat:@"%lu %@  ·  %@", items.count,
-                                                               items.count == 1 ? @"meme" : @"memes",
-                                                               tab                         ? @"Favorites"
-                                                               : search.stringValue.length ? @"Best matches"
-                                                                                           : @"Most used"];
+    footer.stringValue =
+        [NSString stringWithFormat:@"%lu %@", items.count, items.count == 1 ? @"meme" : @"memes"];
+    if (remoteCount) {
+        label(grid, NSMakeRect(5, localHeight + 3, 320, 20),
+              searching ? @"From MemeStack" : @"Trending on MemeStack", 12, muted);
+        footer.stringValue =
+            [NSString stringWithFormat:@"%lu local  ·  %lu on MemeStack", localCount, remoteCount];
+    } else if (items.count && message)
+        footer.stringValue = message;
     if (!items.count) {
-        BOOL start = !tab && !library.items.count,
-             connect = [message isEqual:@"Connect MemeStack"] || [message hasPrefix:@"Check your MemeStack"];
+        BOOL onlineNotice = message != nil;
+        BOOL start = !message && !searching && tab != 1;
+        if (!message)
+            message = searching ? @"No matching memes"
+                      : start   ? @"Your library is empty"
+                                : @"No favorites yet";
+        BOOL connect = [message hasPrefix:@"Check your MemeStack"];
+        BOOL loading = [message hasSuffix:@"…"];
         NSImageView *art = [NSImageView imageViewWithImage:symbol(start      ? @"photo.stack"
                                                                   : tab == 1 ? @"star"
+                                                                  : loading  ? @"globe"
                                                                              : @"text.magnifyingglass")];
         art.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:40
                                                                                   weight:NSFontWeightMedium];
@@ -363,16 +377,23 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         [grid addSubview:art];
         label(grid, NSMakeRect(8, 119, 520, 26), message, 18, NSColor.whiteColor).alignment =
             NSTextAlignmentCenter;
-        NSString *hint = start      ? @"Drop still images here, or choose them from your Mac."
-                         : connect  ? @"Add your own API key in Settings to search online."
-                         : tab == 1 ? @"Right-click a meme in your library to favorite it."
-                         : tab == 2 ? @"Search by situation, feeling or caption."
-                                    : @"Try another phrase or import more images.";
+        NSString *hint = start                    ? @"Drop still images here or import them from your Mac."
+                         : loading                ? @""
+                         : connect                ? @"Update your API key to search online."
+                         : onlineNotice           ? @"You can still search My Library and Favorites offline."
+                         : tab == 1 && !searching ? @"Right-click a meme in your library to favorite it."
+                         : tab == 2               ? @"Search by situation, feeling or caption."
+                                                  : @"Try another phrase or import more images.";
         label(grid, NSMakeRect(8, 149, 520, 22), hint, 13, muted).alignment = NSTextAlignmentCenter;
         if (start || connect) {
-            NSButton *b =
-                button(grid, NSMakeRect(193, 188, 150, 34), start ? @"Import images" : @"Open Settings", nil,
-                       start ? @selector(choose) : @selector(showSettings));
+            BOOL offerKey = start && !tab && !cloud.hasKey;
+            if (offerKey)
+                button(grid, NSMakeRect(269, 188, 164, 34), @"Connect MemeStack", nil,
+                       @selector(showSettings))
+                    .contentTintColor = accent;
+            NSButton *b = button(grid, NSMakeRect(offerKey ? 107 : 193, 188, 150, 34),
+                                 start ? @"Import images" : @"Open Settings", nil,
+                                 start ? @selector(choose) : @selector(showSettings));
             b.wantsLayer = YES;
             b.layer.backgroundColor = accent.CGColor;
             b.layer.cornerRadius = 9;
@@ -382,8 +403,12 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     for (NSUInteger i = 0; i < items.count; i++) {
         CGFloat stride = floor(grid.frame.size.width / 4);
         NSDictionary *item = items[i];
-        CGFloat x = 3 + i % 4 * stride, y = i / 4 * height + 2;
-        NSButton *tile = button(grid, NSMakeRect(x, y, stride - 6, 128), @"", nil, @selector(pick:));
+        NSUInteger position = i < localCount ? i : i - localCount;
+        CGFloat x = 3 + position % 4 * stride,
+                y = 2 +
+                    (i < localCount ? position / 4 * 136 : localHeight + 26 + position / 4 * remoteStride);
+        NSButton *tile = button(grid, NSMakeRect(x, y, stride - 6, i < localCount ? 128 : remoteHeight), @"",
+                                nil, @selector(pick:));
         tile.tag = i;
         tile.wantsLayer = YES;
         tile.layer.cornerRadius = 11;
@@ -394,13 +419,10 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         tile.toolTip = item[@"title"];
         [tile setAccessibilityLabel:item[@"title"]];
         [tiles addObject:tile];
-        if (tab == 2) {
-            [cloud image:item[@"thumb"]
-                completion:^(NSImage *image) {
-                    tile.image = image ?: symbol(@"exclamationmark.triangle");
-                }];
-            NSButton *link =
-                button(grid, NSMakeRect(x, y + 128, 128, 19), @"via MemeStack", nil, @selector(attribution:));
+        if (item[@"page"]) {
+            tile.image = nil;
+            NSButton *link = button(grid, NSMakeRect(x, y + remoteHeight, stride - 6, 19), @"via MemeStack",
+                                    nil, @selector(attribution:));
             link.tag = i;
             link.font = [NSFont systemFontOfSize:11];
         } else {
@@ -423,26 +445,38 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
             }
         }
     }
-    [self highlight];
+    [self highlight:NO];
     [self loadVisibleImages];
 }
 - (void)loadVisibleImages {
-    if (tab == 2)
-        return;
     NSRect visible = NSInsetRect(scroll.contentView.bounds, 0, -136);
     for (NSButton *tile in tiles) {
+        if (tile.tag >= localCount) {
+            if (!tile.image && NSIntersectsRect(scroll.contentView.bounds, tile.frame)) {
+                tile.image = symbol(@"photo");
+                [cloud thumbnail:results[tile.tag][@"thumb"]
+                      completion:^(NSImage *image) {
+                          tile.image = image ?: symbol(@"exclamationmark.triangle");
+                      }];
+            }
+            continue;
+        }
         if (NSIntersectsRect(visible, tile.frame)) {
             tile.image = [library thumbnail:results[tile.tag]];
         } else
             tile.image = nil;
     }
 }
-- (void)highlight {
+- (void)highlight:(BOOL)reveal {
     for (NSButton *tile in tiles) {
         tile.layer.borderColor = accent.CGColor;
         tile.layer.borderWidth = tile.tag == selected ? 3 : 0;
-        if (tile.tag == selected)
-            [grid scrollRectToVisible:tile.frame];
+        if (reveal && tile.tag == selected) {
+            NSRect frame = tile.frame;
+            if (selected >= localCount)
+                frame.size.height += 19;
+            [grid scrollRectToVisible:frame];
+        }
     }
 }
 - (void)attribution:(NSButton *)b {
@@ -450,7 +484,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
 }
 - (void)pick:(NSButton *)b {
     NSMutableDictionary *item = results[b.tag];
-    if (tab == 2) {
+    if (item[@"page"]) {
         footer.stringValue = @"Downloading…";
         [cloud image:item[@"full"]
             completion:^(NSImage *image) {
@@ -484,7 +518,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     [self hide];
 }
 - (void)addFiles:(NSArray *)files {
-    tab = 0;
+    tab = 2;
     search.stringValue = @"";
     [self refresh];
     footer.stringValue = @"Indexing images…";
@@ -574,8 +608,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     label(settings, NSMakeRect(23, 253, 300, 23), @"MemeStack API key", 15, NSColor.whiteColor);
     button(settings, NSMakeRect(401, 248, 137, 29), @"Get a free key ↗", nil, @selector(getKey))
         .contentTintColor = accent;
-    label(settings, NSMakeRect(23, 279, 510, 21), @"Optional. Only searches in the MemeStack tab go online.",
-          13, muted);
+    label(settings, NSMakeRect(23, 279, 510, 21),
+          @"With a key, Quip sends searches in All to MemeStack. Other tabs stay offline.", 13, muted);
     keyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(24, 310, 340, 29)];
     keyField.placeholderString =
         cloud.hasKey ? @"Saved in Keychain · Enter a replacement" : @"Paste your API key";
@@ -608,6 +642,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         return;
     }
     if ([cloud saveKey:key]) {
+        search.stringValue = @"";
+        tab = 0;
         [self showSettings];
         notice.stringValue = @"Saved in macOS Keychain.";
     } else
@@ -755,8 +791,8 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
         return YES;
     }
     if (code >= 123 && code <= 126 && !(flags & (NSEventModifierFlagOption | NSEventModifierFlagShift))) {
-        selected = quip_navigate(selected, tiles.count, 4, code);
-        [self highlight];
+        selected = quip_navigate(selected, tiles.count, 4, code, localCount);
+        [self highlight:YES];
         return YES;
     }
     return NO;

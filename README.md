@@ -34,7 +34,9 @@ The library starts empty. Click **+**, press **Command + O** or drop still image
 
 ## Optional online search
 
-Get a [MemeStack API key](https://memestack.ai/developers/keys) and save it in Settings. Quip stores the key in macOS Keychain. Only the MemeStack tab sends searches to the service. Switching to that tab with text in the field also searches for that text. Queries run after a half-second pause and count against your account's quota.
+Get a [MemeStack API key](https://memestack.ai/developers/keys) and save it in Settings. Quip stores the key in macOS Keychain. **All** opens with your most-used memes followed by trending memes from MemeStack. If your library is empty, you’ll see trending memes first.
+
+In **All**, local matches appear immediately. After you stop typing for 300 ms, Quip sends your query to MemeStack and adds online matches below yours. Searches and the trending request count against your quota. Quip reuses the trending list until you quit or change keys. **My Library** and **Favorites** stay offline. Switching back to **All** clears your private search.
 
 Select an online result to copy it, or click its attribution to view the source. Quip doesn't add online results to the local index. No memes are bundled. See [MemeStack's terms and attribution requirements](https://memestack.ai/developers) before reusing an image.
 

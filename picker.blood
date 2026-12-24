@@ -70,13 +70,18 @@ pub fn similarity(left: [f64], right: [f64]) -> f64 {
 }
 
 @export("quip_navigate")
-pub fn navigate(index: u64, count: u64, columns: u64, key: u64) -> u64 {
+pub fn navigate(index: u64, count: u64, columns: u64, key: u64, split: u64) -> u64 {
     if count == 0 || index >= count || columns == 0 { return 0 }
+    let start = if index < split { 0u64 } else { split }
+    let end = if index < split { split } else { count }
+    let row = start + (index - start) / columns * columns
     match key {
         123 if index > 0 => index - 1,
         124 if index + 1 < count => index + 1,
-        125 if index / columns < (count - 1) / columns => std.num.min(index + columns, count - 1),
-        126 if index >= columns => index - columns,
+        125 if row + columns < end => std.num.min(index + columns, end - 1),
+        125 if end < count => std.num.min(end + (index - row), count - 1),
+        126 if row > start => index - columns,
+        126 if start > 0 => std.num.min((start - 1) / columns * columns + (index - row), start - 1),
         _ => index,
     }
 }
@@ -91,8 +96,17 @@ test "search ranks exact text over frequent semantic results" {
 }
 
 test "navigation clamps in a partial last row" {
-    assert navigate(3, 6, 4, 125) == 5
-    assert navigate(5, 6, 4, 126) == 1
-    assert navigate(0, 0, 4, 124) == 0
-    assert navigate(0, 6, 4, 123) == 0
+    assert navigate(3, 6, 4, 125, 6) == 5
+    assert navigate(5, 6, 4, 126, 0) == 1
+    assert navigate(0, 0, 4, 124, 0) == 0
+    assert navigate(0, 6, 4, 123, 6) == 0
+}
+
+test "online results start a new row after a partial local row" {
+    assert navigate(3, 11, 4, 125, 6) == 5
+    assert navigate(5, 11, 4, 125, 6) == 7
+    assert navigate(9, 11, 4, 126, 6) == 5
+    assert navigate(6, 11, 4, 126, 6) == 4
+    assert navigate(9, 11, 4, 125, 6) == 10
+    assert navigate(5, 11, 4, 124, 6) == 6
 }
